@@ -27,6 +27,19 @@ sequenceDiagram
     Train ->> Modem: Pong
 ```
 
+The Pong data payload identifies the train:
+
+| Offset | Field    | Description                     |
+|:------:|:---------|:--------------------------------|
+| 0      | mode     | 0 = bootloader, 1 = application |
+| 1      | hwRev    | hardware revision               |
+| 2      | series   | hardware series                 |
+| 3      | swMajor  | software version major          |
+| 4      | swMinor  | software version minor          |
+| 5      | swPatch  | software version patch          |
+
+Later protocol versions may append more fields. The modem captures these from every Pong; the application can retrieve the most recent values with `Link::get_ping_info()`.
+
 It is assumed, by default, that the baud rate will be 250Kbps. The modem may optionally query for additional baud rates that the train may support.
 
 ```mermaid

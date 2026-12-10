@@ -87,6 +87,21 @@ protected:
         }
     }
 
+    /// Send a ping response (pong) carrying the train information.
+    /// @param data data payload of the pong
+    void send_pong(const std::vector<uint8_t> &data)
+    {
+        auto b = linkManager_.alloc();
+        Defs::prepare(&b->data()->payload, Defs::RESP_PING, data.size());
+        for (uint8_t d : data)
+        {
+            Defs::append_uint8(&b->data()->payload, d);
+        }
+        Defs::append_crc(&b->data()->payload);
+        static_cast<PacketFlowInterface*>(&linkManager_)->send(b);
+        wait_for_main_executor();
+    }
+
     FakeClock clk_;
     ::testing::StrictMock<MockTxFlow> mTxFlow_;
     ::testing::StrictMock<MockRxFlow> mRxFlow_;
@@ -164,6 +179,107 @@ TEST_F(LinkTest, LinkUpDownDefaultBaud)
         testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
         EXPECT_FALSE(link_.is_link_up());
     }
+}
+
+TEST_F(LinkTest, PingInfo)
+{
+    using ::testing::StartsWith;
+    using namespace std::literals;
+
+    Link::PingInfo info;
+    EXPECT_FALSE(link_.get_ping_info(&info));
+
+    //
+    // Link up, the information is available from the on_link_up() callback.
+    //
+    {
+        ::testing::Sequence s1;
+        EXPECT_CALL(mRxFlow_, unregister_handler(
+            &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+            .InSequence(s1);
+        EXPECT_CALL(mLinkCback_, on_link_up()).Times(1).InSequence(s1)
+            .WillOnce(::testing::Invoke([this]()
+            {
+                Link::PingInfo cb_info;
+                EXPECT_TRUE(link_.get_ping_info(&cb_info));
+                EXPECT_EQ(Defs::MODE_APP, cb_info.mode);
+                EXPECT_EQ(2, cb_info.hwRev);
+            }));
+        EXPECT_CALL(mRxFlow_, register_handler(
+            &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+            .InSequence(s1);
+        send_pong({Defs::MODE_APP, 2, 3, 4, 5, 6});
+        testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
+        testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
+        EXPECT_TRUE(link_.is_link_up());
+
+        EXPECT_TRUE(link_.get_ping_info(&info));
+        EXPECT_EQ(Defs::MODE_APP, info.mode);
+        EXPECT_EQ(2, info.hwRev);
+        EXPECT_EQ(3, info.series);
+        EXPECT_EQ(4, info.swMajor);
+        EXPECT_EQ(5, info.swMinor);
+        EXPECT_EQ(6, info.swPatch);
+    }
+
+    //
+    // A later pong updates the information. Extra trailing fields, from a
+    // newer protocol version, are ignored.
+    //
+    send_pong({Defs::MODE_BOOT, 7, 8, 9, 10, 11, 0xAA, 0xBB});
+    EXPECT_TRUE(link_.is_link_up());
+    EXPECT_TRUE(link_.get_ping_info(&info));
+    EXPECT_EQ(Defs::MODE_BOOT, info.mode);
+    EXPECT_EQ(7, info.hwRev);
+    EXPECT_EQ(8, info.series);
+    EXPECT_EQ(9, info.swMajor);
+    EXPECT_EQ(10, info.swMinor);
+    EXPECT_EQ(11, info.swPatch);
+
+    //
+    // Link down discards the information.
+    //
+    {
+        ::testing::Sequence s1;
+        EXPECT_CALL(mTxFlow_, send_packet(StartsWith(
+            "\x41\xD2\xC3\x7A\x00\x00\x00\x00"s))).Times(1).InSequence(s1);
+        EXPECT_CALL(mRxFlow_, unregister_handler(
+            &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+            .InSequence(s1);
+        EXPECT_CALL(mLinkCback_, on_link_down()).Times(1).InSequence(s1);
+        EXPECT_CALL(mRxFlow_, register_handler(
+            &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+            .InSequence(s1);
+        EXPECT_CALL(mTxFlow_, send_packet(StartsWith(
+            "\x41\xD2\xC3\x7A\x00\x00\x00\x00"s))).Times(1).InSequence(s1);
+        clk_advance(MSEC_TO_NSEC(3010));
+        testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
+        testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
+        testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
+        EXPECT_FALSE(link_.is_link_up());
+        EXPECT_FALSE(link_.get_ping_info(&info));
+    }
+}
+
+TEST_F(LinkTest, PingInfoShortPong)
+{
+    // A pong from older train firmware, without the full information, still
+    // brings the link up, but no information is available.
+    ::testing::Sequence s1;
+    EXPECT_CALL(mRxFlow_, unregister_handler(
+        &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+        .InSequence(s1);
+    EXPECT_CALL(mLinkCback_, on_link_up()).Times(1).InSequence(s1);
+    EXPECT_CALL(mRxFlow_, register_handler(
+        &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
+        .InSequence(s1);
+    send_pong({0, 0, 0, 0});
+    testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
+    testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
+    EXPECT_TRUE(link_.is_link_up());
+
+    Link::PingInfo info;
+    EXPECT_FALSE(link_.get_ping_info(&info));
 }
 
 TEST_F(LinkTest, LinkUpTimeoutBaudRateQuery)
