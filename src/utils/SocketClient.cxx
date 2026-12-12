@@ -106,6 +106,16 @@ int SocketClient::connect(const char *host, const char *port_str)
     return fd;
 }
 
+/// Disables the Nagle algorithm on a connected TCP socket, so that small
+/// writes are sent without waiting for the ACK of earlier data.
+/// @param fd connected socket file descriptor
+static void set_nodelay(int fd)
+{
+    int val = 1;
+    ERRNOCHECK("setsockopt(nodelay)",
+        ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val)));
+}
+
 int SocketClient::connect(struct addrinfo *addr)
 {
 #if OPENMRN_FEATURE_BSD_SOCKETS_IGNORE_SIGPIPE
@@ -133,9 +143,7 @@ int SocketClient::connect(struct addrinfo *addr)
         return -1;
     }
 
-    int val = 1;
-    ERRNOCHECK("setsockopt(nodelay)",
-               ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val)));
+    set_nodelay(fd);
 
     return fd;
 }
@@ -203,7 +211,7 @@ int SocketClient::connect_with_timeout(struct addrinfo *addr, int timeout_sec)
         {
             LOG_ERROR("connect: %s", strerror(errno));
             close(fd);
-            return 1;
+            return -1;
         }
 
         // Connection in progress.
@@ -243,6 +251,8 @@ int SocketClient::connect_with_timeout(struct addrinfo *addr, int timeout_sec)
         close(fd);
         return -1;
     }
+
+    set_nodelay(fd);
 
     return fd;
 }
