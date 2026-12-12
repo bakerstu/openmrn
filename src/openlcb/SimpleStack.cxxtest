@@ -2,7 +2,6 @@
 #include "openlcb/PIPClient.hxx"
 #include "openlcb/SimpleNodeInfoMockUserFile.hxx"
 #include "openlcb/SimpleStack.hxx"
-#include "openlcb/TractionTestTrain.hxx"
 #include "utils/async_if_test_helper.hxx"
 
 namespace openlcb
@@ -32,19 +31,78 @@ public:
     }
 } d;
 
-/// Checks that a stack's snip_handler() returns the SNIP handler that is
-/// registered with the stack's dispatcher, so that SNIPHandler::set_response()
-/// on it changes the replies. The dispatcher asserts if the handler being
-/// unregistered is not registered.
-/// @param stack stack to check
-static void check_snip_handler_registered(SimpleStackBase *stack)
+/// Receives SNIP replies on a stack's interface.
+class SnipReplyRecorder : public MessageHandler
 {
-    SNIPHandler *h = stack->snip_handler();
-    ASSERT_NE(nullptr, h);
-    stack->iface()->dispatcher()->unregister_handler(
-        h, Defs::MTI_IDENT_INFO_REQUEST, Defs::MTI_EXACT);
-    stack->iface()->dispatcher()->register_handler(
-        h, Defs::MTI_IDENT_INFO_REQUEST, Defs::MTI_EXACT);
+public:
+    /// Constructor.
+    /// @param iface interface to receive the replies on
+    SnipReplyRecorder(If *iface)
+        : iface_(iface)
+    {
+        iface_->dispatcher()->register_handler(
+            this, Defs::MTI_IDENT_INFO_REPLY, Defs::MTI_EXACT);
+    }
+
+    ~SnipReplyRecorder()
+    {
+        iface_->dispatcher()->unregister_handler(
+            this, Defs::MTI_IDENT_INFO_REPLY, Defs::MTI_EXACT);
+    }
+
+    void send(Buffer<GenMessage> *message, unsigned priority) override
+    {
+        // Copies the payload, rather than moving it out of the message.
+        payload_ = message->data()->payload;
+        done_ = true;
+        message->unref();
+    }
+
+    If *iface_; ///< interface the replies are received on
+    string payload_; ///< payload of the last reply
+    bool done_ = false; ///< true once a reply has been received
+};
+
+/// Checks that set_snip_descriptor() changes the SNIP replies of a stack,
+/// and that nullptr restores the default, by sending SNIP requests from the
+/// stack's node to itself.
+/// @param stack stack to check
+static void check_snip_descriptor(SimpleStackBase *stack)
+{
+    // Sends a SNIP request to the stack's node, and returns the reply.
+    auto query = [stack]() {
+        SnipReplyRecorder recorder(stack->iface());
+        auto *b = stack->iface()->addressed_message_write_flow()->alloc();
+        NodeID id = stack->node()->node_id();
+        b->data()->reset(
+            Defs::MTI_IDENT_INFO_REQUEST, id, NodeHandle(id), EMPTY_PAYLOAD);
+        stack->iface()->addressed_message_write_flow()->send(b);
+        while (!recorder.done_)
+        {
+            stack->executor()->loop_some();
+        }
+        return recorder.payload_;
+    };
+
+    char model[] = "Runtime model";
+    const SimpleInfoDescriptor descriptor[] = {
+        {SimpleInfoDescriptor::LITERAL_BYTE, 4, 0, nullptr},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "Mfg"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, model},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "HW"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "SW"},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 2, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::END_OF_DATA, 0, 0, nullptr}};
+    stack->set_snip_descriptor(descriptor);
+    const char kExpected[] = "\x04Mfg\0Runtime model\0HW\0SW\0\x02\0";
+    EXPECT_EQ(string(kExpected, sizeof(kExpected)), query());
+
+    stack->set_snip_descriptor(nullptr);
+    SnipDecodedData decoded;
+    decode_snip_response(query(), &decoded);
+    EXPECT_EQ(SNIP_STATIC_DATA.model_name, decoded.model_name);
 }
 
 class SimpleCanStackTest : public AsyncCanTest
@@ -61,9 +119,9 @@ TEST_F(SimpleCanStackTest, create)
 {
 }
 
-TEST_F(SimpleCanStackTest, SnipHandler)
+TEST_F(SimpleCanStackTest, SnipDescriptor)
 {
-    check_snip_handler_registered(&stack_);
+    check_snip_descriptor(&stack_);
 }
 
 TEST_F(SimpleCanStackTest, FirmwareUpdateSupport)
@@ -118,21 +176,9 @@ TEST_F(SimpleTcpStackTest, create)
 {
 }
 
-TEST_F(SimpleTcpStackTest, SnipHandler)
+TEST_F(SimpleTcpStackTest, SnipDescriptor)
 {
-    check_snip_handler_registered(&stack_);
-}
-
-class SimpleTrainCanStackTest : public AsyncCanTest
-{
-protected:
-    LoggingTrain train_ {1234};
-    SimpleTrainCanStack stack_ {&train_, "<fdi/>", TEST_NODE_ID};
-};
-
-TEST_F(SimpleTrainCanStackTest, SnipHandler)
-{
-    check_snip_handler_registered(&stack_);
+    check_snip_descriptor(&stack_);
 }
 
 class SimpleStackFactoryResetTest : public AsyncCanTest

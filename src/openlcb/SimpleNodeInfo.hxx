@@ -60,7 +60,7 @@ public:
         : IncomingMessageStateFlow(iface)
         , node_(node)
         , responseFlow_(response_flow)
-        , response_(nullptr)
+        , descriptor_(nullptr)
     {
         HASSERT(SNIP_STATIC_DATA.version == 4);
         iface->dispatcher()->register_handler(
@@ -76,14 +76,14 @@ public:
     /// Replaces the descriptor table that defines the SNIP reply, e.g. to
     /// report values that are only known at runtime. Call it before the
     /// stack is started, or on the interface's executor.
-    /// @param response descriptor table, terminated by an END_OF_DATA entry.
-    ///        It, and any strings it points to, must stay valid until it is
-    ///        replaced or this handler is destroyed. nullptr restores the
-    ///        default table, built from SNIP_STATIC_DATA and
+    /// @param descriptor descriptor table, terminated by an END_OF_DATA
+    ///        entry. It, and any strings it points to, must stay valid until
+    ///        it is replaced or this handler is destroyed. nullptr restores
+    ///        the default table, built from SNIP_STATIC_DATA and
     ///        SNIP_DYNAMIC_FILENAME.
-    void set_response(const SimpleInfoDescriptor *response)
+    void set_descriptor(const SimpleInfoDescriptor *descriptor)
     {
-        response_ = response;
+        descriptor_ = descriptor;
     }
 
     Action entry() OVERRIDE
@@ -98,13 +98,14 @@ public:
     Action send_response_request()
     {
         auto *b = get_allocation_result(responseFlow_);
-        const SimpleInfoDescriptor *response = response_;
-        if (!response)
+        const SimpleInfoDescriptor *descriptor = descriptor_;
+        if (!descriptor)
         {
-            response = SNIP_DYNAMIC_FILENAME == nullptr ? SNIP_STATIC_RESPONSE
-                                                        : SNIP_RESPONSE;
+            descriptor = SNIP_DYNAMIC_FILENAME == nullptr
+                ? SNIP_STATIC_RESPONSE
+                : SNIP_RESPONSE;
         }
-        b->data()->reset(nmsg(), response, Defs::MTI_IDENT_INFO_REPLY);
+        b->data()->reset(nmsg(), descriptor, Defs::MTI_IDENT_INFO_REPLY);
         responseFlow_->send(b);
         return release_and_exit();
     }
@@ -117,8 +118,8 @@ private:
 
     Node* node_;
     SimpleInfoFlow *responseFlow_;
-    /// Descriptor table set by set_response(), or nullptr for the default.
-    const SimpleInfoDescriptor *response_;
+    /// Descriptor table set by set_descriptor(), or nullptr for the default.
+    const SimpleInfoDescriptor *descriptor_;
 };
 
 /// Holds the data we decoded from a SNIP response.

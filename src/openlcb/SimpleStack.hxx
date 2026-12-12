@@ -144,11 +144,14 @@ public:
     /// (as defined by the NodeID argument of the constructor).
     virtual Node *node() = 0;
 
-    /// Accessor for the stack's built-in SNIP request handler. An application
-    /// that reports SNIP values only known at runtime can give it its own
-    /// reply table with SNIPHandler::set_response().
-    /// @return the stack's SNIP handler
-    virtual SNIPHandler *snip_handler() = 0;
+    /// Replaces the descriptor table that the stack's SNIP handler builds its
+    /// replies from, e.g. to report values that are only known at runtime.
+    /// See SNIPHandler::set_descriptor().
+    /// @param descriptor descriptor table, terminated by an END_OF_DATA
+    ///        entry, or nullptr to restore the default table. It must stay
+    ///        valid until it is replaced or the stack is destroyed.
+    virtual void set_snip_descriptor(
+        const SimpleInfoDescriptor *descriptor) = 0;
 
     /// @return the handler for the memory configuration protocol. This is
     /// needed for registering additional memory spaces.
@@ -694,11 +697,11 @@ public:
         return &node_;
     }
 
-    /// Accessor for the stack's built-in SNIP request handler.
-    /// @return the stack's SNIP handler
-    SNIPHandler *snip_handler() override
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
     {
-        return &snipHandler_;
+        snipHandler_.set_descriptor(descriptor);
     }
 
 private:
@@ -745,11 +748,11 @@ public:
         return &node_;
     }
 
-    /// Accessor for the stack's built-in SNIP request handler.
-    /// @return the stack's SNIP handler
-    SNIPHandler *snip_handler() override
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
     {
-        return &snipHandler_;
+        snipHandler_.set_descriptor(descriptor);
     }
 
 private:
@@ -802,11 +805,11 @@ public:
         return &trainNode_;
     }
 
-    /// Accessor for the stack's built-in SNIP request handler.
-    /// @return the stack's SNIP handler
-    SNIPHandler *snip_handler() override
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
     {
-        return &snipHandler_;
+        snipHandler_.set_descriptor(descriptor);
     }
 
 private:

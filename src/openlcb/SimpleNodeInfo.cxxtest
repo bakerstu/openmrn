@@ -117,7 +117,7 @@ TEST_F(SNIPTest, Send)
     EXPECT_EQ("Undefined node descr", decoded.user_description);
 }
 
-TEST_F(SNIPTest, SetResponse)
+TEST_F(SNIPTest, SetDescriptor)
 {
     using std::placeholders::_1;
     string payload;
@@ -126,7 +126,7 @@ TEST_F(SNIPTest, SetResponse)
 
     // A replacement table, with a model name set at runtime.
     char model[] = "Runtime model";
-    const SimpleInfoDescriptor response[] = {
+    const SimpleInfoDescriptor descriptor[] = {
         {SimpleInfoDescriptor::LITERAL_BYTE, 4, 0, nullptr},
         {SimpleInfoDescriptor::C_STRING, 0, 0, "Mfg"},
         {SimpleInfoDescriptor::C_STRING, 0, 0, model},
@@ -136,7 +136,7 @@ TEST_F(SNIPTest, SetResponse)
         {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
         {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
         {SimpleInfoDescriptor::END_OF_DATA, 0, 0, nullptr}};
-    handler_.set_response(response);
+    handler_.set_descriptor(descriptor);
     send_packet(":X19DE8754N022A;");
     wait();
     const char kExpectedCustom[] = "\x04Mfg\0Runtime model\0HW\0SW\0\x02\0";
@@ -144,7 +144,7 @@ TEST_F(SNIPTest, SetResponse)
 
     // nullptr restores the default table.
     payload.clear();
-    handler_.set_response(nullptr);
+    handler_.set_descriptor(nullptr);
     send_packet(":X19DE8754N022A;");
     wait();
     SnipDecodedData decoded;
