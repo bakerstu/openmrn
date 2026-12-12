@@ -157,7 +157,7 @@ struct Defs
     static constexpr unsigned LEN_PING = 0;
     /// Minimum length of the data payload of a ping response (pong) packet.
     /// Later protocol versions may append more fields.
-    static constexpr unsigned LEN_PING_RESP = 6;
+    static constexpr unsigned LEN_PING_RESP = 8;
     /// Length of the data payload of a reboot packet.
     static constexpr unsigned LEN_REBOOT = 1;
     /// Length of the data payload of a buad rate query packet.
@@ -286,16 +286,26 @@ struct Defs
         "BuadRateQueryResponse struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<BaudRateQueryResponse>::value == true);
 
+    /// Train information carried in the data payload of a ping response
+    /// (pong). Multi-byte fields are big-endian on the wire.
+    struct PingInfo
+    {
+        uint8_t mode; ///< PingMode: 0 = boot, 1 = app
+        uint8_t productSeries; ///< product series
+        uint16_t manufacturerId; ///< NMRA DCC manufacturer ID
+        uint8_t hwRev; ///< hardware revision
+        uint8_t swMajor; ///< software version major
+        uint8_t swMinor; ///< software version minor
+        uint8_t swPatch; ///< software version patch
+    };
+    static_assert(sizeof(PingInfo) == LEN_PING_RESP,
+        "PingInfo struct length or alignment mismatch.");
+
     /// Structure of a ping response (pong).
     struct PingResponse
     {
         Header header_; ///< packet header
-        uint8_t mode_; ///< PingMode: 0 = boot, 1 = app
-        uint8_t hwRev_; ///< hardware revision
-        uint8_t series_; ///< hardware series
-        uint8_t swMajor_; ///< software version major
-        uint8_t swMinor_; ///< software version minor
-        uint8_t swPatch_; ///< software version patch
+        PingInfo info_; ///< train information, as sent on the wire
         uint8_t end; ///< used for alignment and length validation only
     };
     static_assert(

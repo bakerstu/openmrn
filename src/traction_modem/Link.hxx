@@ -69,16 +69,9 @@ protected:
 class Link : private Atomic
 {
 public:
-    /// Train information reported in the most recent ping response (pong).
-    struct PingInfo
-    {
-        uint8_t mode; ///< Defs::PingMode: 0 = boot, 1 = app
-        uint8_t hwRev; ///< hardware revision
-        uint8_t series; ///< hardware series
-        uint8_t swMajor; ///< software version major
-        uint8_t swMinor; ///< software version minor
-        uint8_t swPatch; ///< software version patch
-    };
+    /// Train information reported in the most recent ping response (pong),
+    /// with multi-byte fields in host byte order.
+    using PingInfo = Defs::PingInfo;
 
     /// Constructor
     /// @param tx_iface reference to the transmit interface
@@ -204,13 +197,10 @@ private:
         }
         const Defs::PingResponse *resp =
             (const Defs::PingResponse*)msg.payload.data();
+        PingInfo info = resp->info_;
+        info.manufacturerId = be16toh(info.manufacturerId);
         AtomicHolder h(this);
-        pingInfo_.mode = resp->mode_;
-        pingInfo_.hwRev = resp->hwRev_;
-        pingInfo_.series = resp->series_;
-        pingInfo_.swMajor = resp->swMajor_;
-        pingInfo_.swMinor = resp->swMinor_;
-        pingInfo_.swPatch = resp->swPatch_;
+        pingInfo_ = info;
         pingInfoValid_ = true;
     }
 

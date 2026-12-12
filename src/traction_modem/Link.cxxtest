@@ -208,15 +208,16 @@ TEST_F(LinkTest, PingInfo)
         EXPECT_CALL(mRxFlow_, register_handler(
             &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
             .InSequence(s1);
-        send_pong({Defs::MODE_APP, 2, 3, 4, 5, 6});
+        send_pong({Defs::MODE_APP, 3, 0x12, 0x34, 2, 4, 5, 6});
         testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
         testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
         EXPECT_TRUE(link_.is_link_up());
 
         EXPECT_TRUE(link_.get_ping_info(&info));
         EXPECT_EQ(Defs::MODE_APP, info.mode);
+        EXPECT_EQ(3, info.productSeries);
+        EXPECT_EQ(0x1234, info.manufacturerId);
         EXPECT_EQ(2, info.hwRev);
-        EXPECT_EQ(3, info.series);
         EXPECT_EQ(4, info.swMajor);
         EXPECT_EQ(5, info.swMinor);
         EXPECT_EQ(6, info.swPatch);
@@ -226,12 +227,13 @@ TEST_F(LinkTest, PingInfo)
     // A later pong updates the information. Extra trailing fields, from a
     // newer protocol version, are ignored.
     //
-    send_pong({Defs::MODE_BOOT, 7, 8, 9, 10, 11, 0xAA, 0xBB});
+    send_pong({Defs::MODE_BOOT, 8, 0xAB, 0xCD, 7, 9, 10, 11, 0xAA, 0xBB});
     EXPECT_TRUE(link_.is_link_up());
     EXPECT_TRUE(link_.get_ping_info(&info));
     EXPECT_EQ(Defs::MODE_BOOT, info.mode);
+    EXPECT_EQ(8, info.productSeries);
+    EXPECT_EQ(0xABCD, info.manufacturerId);
     EXPECT_EQ(7, info.hwRev);
-    EXPECT_EQ(8, info.series);
     EXPECT_EQ(9, info.swMajor);
     EXPECT_EQ(10, info.swMinor);
     EXPECT_EQ(11, info.swPatch);
@@ -273,7 +275,7 @@ TEST_F(LinkTest, PingInfoShortPong)
     EXPECT_CALL(mRxFlow_, register_handler(
         &linkManager_, Defs::RESP_PING, Message::EXACT_MASK)).Times(1)
         .InSequence(s1);
-    send_pong({0, 0, 0, 0});
+    send_pong({0, 0, 0, 0, 0, 0, 0});
     testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
     testing::Mock::VerifyAndClearExpectations(&mLinkCback_);
     EXPECT_TRUE(link_.is_link_up());

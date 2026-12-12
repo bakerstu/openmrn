@@ -29,14 +29,15 @@ sequenceDiagram
 
 The Pong data payload identifies the train:
 
-| Offset | Field    | Description                     |
-|:------:|:---------|:--------------------------------|
-| 0      | mode     | 0 = bootloader, 1 = application |
-| 1      | hwRev    | hardware revision               |
-| 2      | series   | hardware series                 |
-| 3      | swMajor  | software version major          |
-| 4      | swMinor  | software version minor          |
-| 5      | swPatch  | software version patch          |
+| Offset | Field          | Description                                 |
+|:------:|:---------------|:--------------------------------------------|
+| 0      | mode           | 0 = bootloader, 1 = application             |
+| 1      | productSeries  | product series                              |
+| 2      | manufacturerId | NMRA DCC manufacturer ID, 16-bit big-endian |
+| 4      | hwRev          | hardware revision                           |
+| 5      | swMajor        | software version major                      |
+| 6      | swMinor        | software version minor                      |
+| 7      | swPatch        | software version patch                      |
 
 Later protocol versions may append more fields. The modem captures these from every Pong; the application can retrieve the most recent values with `Link::get_ping_info()`.
 
