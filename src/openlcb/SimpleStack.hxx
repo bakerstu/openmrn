@@ -145,9 +145,8 @@ public:
     virtual Node *node() = 0;
 
     /// Accessor for the stack's built-in SNIP request handler. An application
-    /// that provides its own SNIP handler (e.g. to report values only known at
-    /// runtime) can unregister this one from the dispatcher so that only one
-    /// SNIP reply is sent.
+    /// that reports SNIP values only known at runtime can give it its own
+    /// reply table with SNIPHandler::set_response().
     /// @return the stack's SNIP handler
     virtual SNIPHandler *snip_handler() = 0;
 

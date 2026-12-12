@@ -33,11 +33,11 @@ public:
 } d;
 
 /// Checks that a stack's snip_handler() returns the SNIP handler that is
-/// registered with the stack's dispatcher, by replacing it the way an
-/// application with its own SNIP handler would. The dispatcher asserts if the
-/// handler being unregistered is not registered.
+/// registered with the stack's dispatcher, so that SNIPHandler::set_response()
+/// on it changes the replies. The dispatcher asserts if the handler being
+/// unregistered is not registered.
 /// @param stack stack to check
-static void check_snip_handler_replaceable(SimpleStackBase *stack)
+static void check_snip_handler_registered(SimpleStackBase *stack)
 {
     SNIPHandler *h = stack->snip_handler();
     ASSERT_NE(nullptr, h);
@@ -63,7 +63,7 @@ TEST_F(SimpleCanStackTest, create)
 
 TEST_F(SimpleCanStackTest, SnipHandler)
 {
-    check_snip_handler_replaceable(&stack_);
+    check_snip_handler_registered(&stack_);
 }
 
 TEST_F(SimpleCanStackTest, FirmwareUpdateSupport)
@@ -120,7 +120,7 @@ TEST_F(SimpleTcpStackTest, create)
 
 TEST_F(SimpleTcpStackTest, SnipHandler)
 {
-    check_snip_handler_replaceable(&stack_);
+    check_snip_handler_registered(&stack_);
 }
 
 class SimpleTrainCanStackTest : public AsyncCanTest
@@ -132,7 +132,7 @@ protected:
 
 TEST_F(SimpleTrainCanStackTest, SnipHandler)
 {
-    check_snip_handler_replaceable(&stack_);
+    check_snip_handler_registered(&stack_);
 }
 
 class SimpleStackFactoryResetTest : public AsyncCanTest
