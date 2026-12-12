@@ -290,9 +290,9 @@ struct Defs
     /// (pong). Multi-byte fields are big-endian on the wire.
     struct PingInfo
     {
+        uint16_t manufacturerId; ///< NMRA DCC manufacturer ID
         uint8_t mode; ///< PingMode: 0 = boot, 1 = app
         uint8_t productSeries; ///< product series
-        uint16_t manufacturerId; ///< NMRA DCC manufacturer ID
         uint8_t hwRev; ///< hardware revision
         uint8_t swMajor; ///< software version major
         uint8_t swMinor; ///< software version minor

@@ -31,9 +31,9 @@ The Pong data payload identifies the train:
 
 | Offset | Field          | Description                                 |
 |:------:|:---------------|:--------------------------------------------|
-| 0      | mode           | 0 = bootloader, 1 = application             |
-| 1      | productSeries  | product series                              |
-| 2      | manufacturerId | NMRA DCC manufacturer ID, 16-bit big-endian |
+| 0      | manufacturerId | NMRA DCC manufacturer ID, 16-bit big-endian |
+| 2      | mode           | 0 = bootloader, 1 = application             |
+| 3      | productSeries  | product series                              |
 | 4      | hwRev          | hardware revision                           |
 | 5      | swMajor        | software version major                      |
 | 6      | swMinor        | software version minor                      |
