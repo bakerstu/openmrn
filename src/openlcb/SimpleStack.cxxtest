@@ -2,6 +2,7 @@
 #include "openlcb/PIPClient.hxx"
 #include "openlcb/SimpleNodeInfoMockUserFile.hxx"
 #include "openlcb/SimpleStack.hxx"
+#include "openlcb/TractionTestTrain.hxx"
 #include "utils/async_if_test_helper.hxx"
 
 namespace openlcb
@@ -31,6 +32,21 @@ public:
     }
 } d;
 
+/// Checks that a stack's snip_handler() returns the SNIP handler that is
+/// registered with the stack's dispatcher, by replacing it the way an
+/// application with its own SNIP handler would. The dispatcher asserts if the
+/// handler being unregistered is not registered.
+/// @param stack stack to check
+static void check_snip_handler_replaceable(SimpleStackBase *stack)
+{
+    SNIPHandler *h = stack->snip_handler();
+    ASSERT_NE(nullptr, h);
+    stack->iface()->dispatcher()->unregister_handler(
+        h, Defs::MTI_IDENT_INFO_REQUEST, Defs::MTI_EXACT);
+    stack->iface()->dispatcher()->register_handler(
+        h, Defs::MTI_IDENT_INFO_REQUEST, Defs::MTI_EXACT);
+}
+
 class SimpleCanStackTest : public AsyncCanTest
 {
 protected:
@@ -43,6 +59,11 @@ protected:
 
 TEST_F(SimpleCanStackTest, create)
 {
+}
+
+TEST_F(SimpleCanStackTest, SnipHandler)
+{
+    check_snip_handler_replaceable(&stack_);
 }
 
 TEST_F(SimpleCanStackTest, FirmwareUpdateSupport)
@@ -95,6 +116,23 @@ protected:
 
 TEST_F(SimpleTcpStackTest, create)
 {
+}
+
+TEST_F(SimpleTcpStackTest, SnipHandler)
+{
+    check_snip_handler_replaceable(&stack_);
+}
+
+class SimpleTrainCanStackTest : public AsyncCanTest
+{
+protected:
+    LoggingTrain train_ {1234};
+    SimpleTrainCanStack stack_ {&train_, "<fdi/>", TEST_NODE_ID};
+};
+
+TEST_F(SimpleTrainCanStackTest, SnipHandler)
+{
+    check_snip_handler_replaceable(&stack_);
 }
 
 class SimpleStackFactoryResetTest : public AsyncCanTest

@@ -144,6 +144,13 @@ public:
     /// (as defined by the NodeID argument of the constructor).
     virtual Node *node() = 0;
 
+    /// Accessor for the stack's built-in SNIP request handler. An application
+    /// that provides its own SNIP handler (e.g. to report values only known at
+    /// runtime) can unregister this one from the dispatcher so that only one
+    /// SNIP reply is sent.
+    /// @return the stack's SNIP handler
+    virtual SNIPHandler *snip_handler() = 0;
+
     /// @return the handler for the memory configuration protocol. This is
     /// needed for registering additional memory spaces.
     MemoryConfigHandler *memory_config_handler()
@@ -688,6 +695,13 @@ public:
         return &node_;
     }
 
+    /// Accessor for the stack's built-in SNIP request handler.
+    /// @return the stack's SNIP handler
+    SNIPHandler *snip_handler() override
+    {
+        return &snipHandler_;
+    }
+
 private:
     static const auto PIP_RESPONSE = Defs::EVENT_EXCHANGE | Defs::DATAGRAM |
         Defs::MEMORY_CONFIGURATION | Defs::ABBREVIATED_DEFAULT_CDI |
@@ -730,6 +744,13 @@ public:
     Node *node() override
     {
         return &node_;
+    }
+
+    /// Accessor for the stack's built-in SNIP request handler.
+    /// @return the stack's SNIP handler
+    SNIPHandler *snip_handler() override
+    {
+        return &snipHandler_;
     }
 
 private:
@@ -780,6 +801,13 @@ public:
     Node *node() override
     {
         return &trainNode_;
+    }
+
+    /// Accessor for the stack's built-in SNIP request handler.
+    /// @return the stack's SNIP handler
+    SNIPHandler *snip_handler() override
+    {
+        return &snipHandler_;
     }
 
 private:
