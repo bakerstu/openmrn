@@ -128,6 +128,13 @@ struct Defs
         APP_VALIDATE = 2, ///< reboot into the application after full validation
     };
 
+    /// Ping response (pong) mode field values.
+    enum PingMode : uint8_t
+    {
+        MODE_BOOT = 0, ///< the train is running its bootloader
+        MODE_APP  = 1, ///< the train is running its application
+    };
+
     enum BaudRates : uint16_t
     {
         BAUD_NONE      = 0x0000, ///< no baud rate
@@ -148,6 +155,9 @@ struct Defs
     static constexpr unsigned LEN_BASE = 14;
     /// Length of the data payload of a ping packet.
     static constexpr unsigned LEN_PING = 0;
+    /// Minimum length of the data payload of a ping response (pong) packet.
+    /// Later protocol versions may append more fields.
+    static constexpr unsigned LEN_PING_RESP = 8;
     /// Length of the data payload of a reboot packet.
     static constexpr unsigned LEN_REBOOT = 1;
     /// Length of the data payload of a buad rate query packet.
@@ -275,6 +285,33 @@ struct Defs
             (LEN_HEADER + LEN_BAUD_RATE_QUERY_RESP),
         "BuadRateQueryResponse struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<BaudRateQueryResponse>::value == true);
+
+    /// Train information carried in the data payload of a ping response
+    /// (pong). Multi-byte fields are big-endian on the wire.
+    struct PingInfo
+    {
+        uint16_t manufacturerId; ///< NMRA DCC manufacturer ID
+        uint8_t mode; ///< PingMode: 0 = boot, 1 = app
+        uint8_t productSeries; ///< product series
+        uint8_t hwRev; ///< hardware revision
+        uint8_t swMajor; ///< software version major
+        uint8_t swMinor; ///< software version minor
+        uint8_t swPatch; ///< software version patch
+    };
+    static_assert(sizeof(PingInfo) == LEN_PING_RESP,
+        "PingInfo struct length or alignment mismatch.");
+
+    /// Structure of a ping response (pong).
+    struct PingResponse
+    {
+        Header header_; ///< packet header
+        PingInfo info_; ///< train information, as sent on the wire
+        uint8_t end; ///< used for alignment and length validation only
+    };
+    static_assert(
+        offsetof(PingResponse, end) == (LEN_HEADER + LEN_PING_RESP),
+        "PingResponse struct length or alignment mismatch.");
+    static_assert(std::is_standard_layout<PingResponse>::value == true);
 
     /// Structure of an output state command
     struct OutputState

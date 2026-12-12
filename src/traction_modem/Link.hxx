@@ -69,6 +69,10 @@ protected:
 class Link : private Atomic
 {
 public:
+    /// Train information reported in the most recent ping response (pong),
+    /// with multi-byte fields in host byte order.
+    using PingInfo = Defs::PingInfo;
+
     /// Constructor
     /// @param tx_iface reference to the transmit interface
     /// @param rx_iface reference to the receive interface
@@ -76,6 +80,7 @@ public:
         : txIface_(tx_iface)
         , rxIface_(rx_iface)
         , state_(State::STOP)
+        , pingInfoValid_(false)
     {
     }
 
@@ -84,6 +89,25 @@ public:
     bool is_link_up()
     {
         return state_ == State::UP;
+    }
+
+    /// Get the train information captured from the most recent ping response
+    /// (pong). The information is captured before the link up callbacks are
+    /// called, so it is available from on_link_up(). It is discarded when the
+    /// link goes down, and at the start of every link establishment attempt.
+    /// Safe to call from any thread.
+    /// @param info location to copy the information to, valid only if true is
+    ///        returned
+    /// @return true if the information is available, else false (the link is
+    ///         not up, or the train's pong did not include the information)
+    bool get_ping_info(PingInfo *info)
+    {
+        AtomicHolder h(this);
+        if (pingInfoValid_)
+        {
+            *info = pingInfo_;
+        }
+        return pingInfoValid_;
     }
 
     /// Bind an interface to the TX and RX interfaces to start transmitting and
@@ -162,10 +186,36 @@ private:
         LOG(VERBOSE, "Link: on_link_up()");
     }
 
+    /// Capture the train information from a ping response (pong).
+    /// @param msg ping response message
+    void set_ping_info(const Message &msg)
+    {
+        if (msg.length() < Defs::LEN_PING_RESP)
+        {
+            // Older train firmware that does not report the information.
+            return;
+        }
+        const Defs::PingResponse *resp =
+            (const Defs::PingResponse*)msg.payload.data();
+        PingInfo info = resp->info_;
+        info.manufacturerId = be16toh(info.manufacturerId);
+        AtomicHolder h(this);
+        pingInfo_ = info;
+        pingInfoValid_ = true;
+    }
+
+    /// Discard the train information captured from ping responses.
+    void clear_ping_info()
+    {
+        AtomicHolder h(this);
+        pingInfoValid_ = false;
+    }
+
     /// Called when link transitions to "down" state.
     void on_link_down()
     {
         state_ = State::DOWN;
+        clear_ping_info();
         for (auto it = linkCbacks_.begin(); it != linkCbacks_.end(); ++it)
         {
             (*it)->on_link_down();
@@ -176,6 +226,8 @@ private:
     TxInterface *txIface_; ///< reference to the transmit interface interface
     RxInterface *rxIface_; ///< reference to the receive interface
     State state_; ///< link state
+    PingInfo pingInfo_; ///< information from the most recent pong
+    bool pingInfoValid_; ///< true if pingInfo_ holds valid information
 
     /// List of interfaces that have registered for link updates.
     std::vector<LinkStatusInterface*> linkCbacks_;
@@ -244,6 +296,9 @@ private:
         }
 #endif
         LOG(VERBOSE, "LinkManager::ping()");
+        // Start of a new link establishment attempt, discard any information
+        // from an earlier one.
+        link_->clear_ping_info();
         link_->get_rx_iface()->register_handler(this, Defs::RESP_PING);
         baudSupport_ = Defs::BAUD_NONE;
         Defs::Payload p = Defs::get_ping_payload();
@@ -338,6 +393,8 @@ private:
         switch(buf->data()->command())
         {
             case Defs::RESP_PING:
+                // Capture before any link up callbacks are called.
+                link_->set_ping_info(*buf->data());
                 if (link_->is_link_up())
                 {
                     // Note: link_is_down() is technically the "next" state, if
