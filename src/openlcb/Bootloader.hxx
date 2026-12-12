@@ -56,7 +56,29 @@
 // answer Simple Node Information requests. The reply carries the strings of
 // SNIP_STATIC_DATA, which the application must define, and an empty user name
 // and description.
+//
+// To report a string that is only known at runtime, define the matching
+// BOOTLOADER_SNIP_* macro below to an expression that gives a '\0'-terminated
+// string, e.g. a function call. It is evaluated for every reply frame, and it
+// must not change while a reply is being sent.
 #include "openlcb/SimpleNodeInfoDefs.hxx"
+
+#ifndef BOOTLOADER_SNIP_MANUFACTURER_NAME
+/// SNIP manufacturer name that the bootloader reports.
+#define BOOTLOADER_SNIP_MANUFACTURER_NAME SNIP_STATIC_DATA.manufacturer_name
+#endif
+#ifndef BOOTLOADER_SNIP_MODEL_NAME
+/// SNIP model name that the bootloader reports.
+#define BOOTLOADER_SNIP_MODEL_NAME SNIP_STATIC_DATA.model_name
+#endif
+#ifndef BOOTLOADER_SNIP_HARDWARE_VERSION
+/// SNIP hardware version that the bootloader reports.
+#define BOOTLOADER_SNIP_HARDWARE_VERSION SNIP_STATIC_DATA.hardware_version
+#endif
+#ifndef BOOTLOADER_SNIP_SOFTWARE_VERSION
+/// SNIP software version that the bootloader reports.
+#define BOOTLOADER_SNIP_SOFTWARE_VERSION SNIP_STATIC_DATA.software_version
+#endif
 #endif
 
 namespace openlcb
@@ -550,9 +572,9 @@ void handle_memory_config_frame()
 void handle_stream_complete();
 
 #ifdef BOOTLOADER_SNIP
-/// Gets one byte of the SNIP reply payload: the SNIP_STATIC_DATA version and
-/// strings, then the user section, which has a version and an empty user name
-/// and description.
+/// Gets one byte of the SNIP reply payload: the SNIP_STATIC_DATA version, the
+/// BOOTLOADER_SNIP_* strings, then the user section, which has a version and an
+/// empty user name and description.
 ///
 /// @param offset byte offset in the reply payload
 /// @param b set to the byte at offset
@@ -566,9 +588,9 @@ bool get_snip_byte(unsigned offset, uint8_t *b)
         return true;
     }
     --offset;
-    const char *const strings[] = {SNIP_STATIC_DATA.manufacturer_name,
-        SNIP_STATIC_DATA.model_name, SNIP_STATIC_DATA.hardware_version,
-        SNIP_STATIC_DATA.software_version};
+    const char *const strings[] = {BOOTLOADER_SNIP_MANUFACTURER_NAME,
+        BOOTLOADER_SNIP_MODEL_NAME, BOOTLOADER_SNIP_HARDWARE_VERSION,
+        BOOTLOADER_SNIP_SOFTWARE_VERSION};
     for (const char *s : strings)
     {
         // Including the '\0' terminator.

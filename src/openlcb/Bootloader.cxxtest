@@ -3,6 +3,10 @@
 
 #define BOOTLOADER_STREAM
 #define BOOTLOADER_SNIP
+/// SNIP model name that the bootloader reports, which a test can change at
+/// runtime.
+char g_snip_model_name[41] = "Model";
+#define BOOTLOADER_SNIP_MODEL_NAME g_snip_model_name
 #define WRITE_BUFFER_SIZE 256
 #include "openlcb/Bootloader.hxx"
 #include "openlcb/BootloaderClient.hxx"
@@ -602,6 +606,28 @@ TEST_F(BootloaderTest, SnipReply)
     send_packet(":X19DE8321N04AA;");
     wait();
     Mock::VerifyAndClear(&canBus_);
+
+    exit_bootloader();
+}
+
+TEST_F(BootloaderTest, SnipRuntimeModelName)
+{
+    proper_startup();
+
+    // The model name comes from BOOTLOADER_SNIP_MODEL_NAME, which can change
+    // at runtime; the other strings still come from SNIP_STATIC_DATA.
+    strcpy(g_snip_model_name, "Rt");
+    // 04 "Mfg" 00 "Rt" 00 "HW" 00 "SW" 00, then the user section: 02 00 00.
+    {
+        ::testing::InSequence seq;
+        expect_packet(":X19A084AAN1321044D66670052;");
+        expect_packet(":X19A084AAN3321740048570053;");
+        expect_packet(":X19A084AAN23215700020000;");
+    }
+    send_packet(":X19DE8321N04AA;");
+    wait();
+    Mock::VerifyAndClear(&canBus_);
+    strcpy(g_snip_model_name, "Model");
 
     exit_bootloader();
 }
