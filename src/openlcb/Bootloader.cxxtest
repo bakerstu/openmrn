@@ -2,6 +2,7 @@
 #include "freertos/bootloader_hal.h"
 
 #define BOOTLOADER_STREAM
+#define BOOTLOADER_SNIP
 #define WRITE_BUFFER_SIZE 256
 #include "openlcb/Bootloader.hxx"
 #include "openlcb/BootloaderClient.hxx"
@@ -24,6 +25,10 @@ namespace openlcb
 {
 
 extern long long DATAGRAM_RESPONSE_TIMEOUT_NSEC;
+
+/// SNIP values that the bootloader reports.
+extern const SimpleNodeStaticValues SNIP_STATIC_DATA = {
+    4, "Mfg", "Model", "HW", "SW"};
 
 namespace
 {
@@ -573,8 +578,53 @@ TEST_F(BootloaderTest, PIPReply)
 {
     proper_startup();
 
-    expect_packet(":X196684AAN0321700010000000;");
+    // Includes Simple Node Information.
+    expect_packet(":X196684AAN0321701010000000;");
     send_packet(":X19828321N04AA;");
+    wait();
+    Mock::VerifyAndClear(&canBus_);
+
+    exit_bootloader();
+}
+
+TEST_F(BootloaderTest, SnipReply)
+{
+    proper_startup();
+
+    // 04 "Mfg" 00 "Model" 00 "HW" 00 "SW" 00, then the user section: 02 00 00.
+    {
+        ::testing::InSequence seq;
+        expect_packet(":X19A084AAN1321044D6667004D;");
+        expect_packet(":X19A084AAN33216F64656C0048;");
+        expect_packet(":X19A084AAN3321570053570002;");
+        expect_packet(":X19A084AAN23210000;");
+    }
+    send_packet(":X19DE8321N04AA;");
+    wait();
+    Mock::VerifyAndClear(&canBus_);
+
+    exit_bootloader();
+}
+
+TEST_F(BootloaderTest, SnipReplyTwice)
+{
+    proper_startup();
+
+    // A second request arriving while the first reply is being sent gets its
+    // own complete reply afterwards.
+    {
+        ::testing::InSequence seq;
+        expect_packet(":X19A084AAN1321044D6667004D;");
+        expect_packet(":X19A084AAN33216F64656C0048;");
+        expect_packet(":X19A084AAN3321570053570002;");
+        expect_packet(":X19A084AAN23210000;");
+        expect_packet(":X19A084AAN1123044D6667004D;");
+        expect_packet(":X19A084AAN31236F64656C0048;");
+        expect_packet(":X19A084AAN3123570053570002;");
+        expect_packet(":X19A084AAN21230000;");
+    }
+    send_packet(":X19DE8321N04AA;");
+    send_packet(":X19DE8123N04AA;");
     wait();
     Mock::VerifyAndClear(&canBus_);
 

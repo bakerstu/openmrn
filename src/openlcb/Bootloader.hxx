@@ -51,6 +51,14 @@
 #include "openlcb/bootloader_hal.h"
 #include "can_frame.h"
 
+#ifdef BOOTLOADER_SNIP
+// Define BOOTLOADER_SNIP before including this file to have the bootloader
+// answer Simple Node Information requests. The reply carries the strings of
+// SNIP_STATIC_DATA, which the application must define, and an empty user name
+// and description.
+#include "openlcb/SimpleNodeInfoDefs.hxx"
+#endif
+
 namespace openlcb
 {
 
@@ -91,6 +99,10 @@ struct BootloaderState
     unsigned datagram_output_pending : 1;
     // 1 if we are waiting for an incoming reply to a sent datagram
     unsigned datagram_reply_waiting : 1;
+#ifdef BOOTLOADER_SNIP
+    // 1 if a SNIP reply is being sent
+    unsigned snip_pending : 1;
+#endif
 
     NodeAlias alias;
     InitState init_state;
@@ -103,6 +115,13 @@ struct BootloaderState
 
     // Node that is sending us the stream of data.
     NodeAlias write_src_alias;
+
+#ifdef BOOTLOADER_SNIP
+    // Node that requested the SNIP reply being sent.
+    NodeAlias snip_dst;
+    // Offset in the SNIP reply payload of the next byte to send.
+    uint16_t snip_offset;
+#endif
 
 #ifdef BOOTLOADER_STREAM
     // stream source ID of incoming data.
@@ -161,16 +180,24 @@ volatile unsigned g_bootloader_busy = 1;
 Atomic g_bootloader_lock;
 #endif
 
+#ifdef BOOTLOADER_SNIP
+/// Protocol support bit for the Simple Node Information protocol.
+#define PIP_REPLY_SNIP Defs::SIMPLE_NODE_INFORMATION
+#else
+/// Protocol support bit for the Simple Node Information protocol.
+#define PIP_REPLY_SNIP 0
+#endif
+
 #ifdef BOOTLOADER_STREAM
 /// Protocol support bitmask that the bootloader should export.
 #define PIP_REPLY_VALUE                                                        \
     (Defs::DATAGRAM | Defs::STREAM | Defs::MEMORY_CONFIGURATION |              \
-        Defs::FIRMWARE_UPGRADE_ACTIVE)
+        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_SNIP)
 #else
 /// Protocol support bitmask that the bootloader should export.
 #define PIP_REPLY_VALUE                                                        \
     (Defs::DATAGRAM | Defs::MEMORY_CONFIGURATION |                             \
-        Defs::FIRMWARE_UPGRADE_ACTIVE)
+        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_SNIP)
 #endif
 /// We manually convert to big-endian to store this value in .rodata.
 static const uint64_t PIP_REPLY =         //
@@ -522,6 +549,74 @@ void handle_memory_config_frame()
 /// Handles incoming stream data complete message.
 void handle_stream_complete();
 
+#ifdef BOOTLOADER_SNIP
+/// Gets one byte of the SNIP reply payload: the SNIP_STATIC_DATA version and
+/// strings, then the user section, which has a version and an empty user name
+/// and description.
+///
+/// @param offset byte offset in the reply payload
+/// @param b set to the byte at offset
+///
+/// @return false if offset is past the end of the reply payload
+bool get_snip_byte(unsigned offset, uint8_t *b)
+{
+    if (offset == 0)
+    {
+        *b = SNIP_STATIC_DATA.version;
+        return true;
+    }
+    --offset;
+    const char *const strings[] = {SNIP_STATIC_DATA.manufacturer_name,
+        SNIP_STATIC_DATA.model_name, SNIP_STATIC_DATA.hardware_version,
+        SNIP_STATIC_DATA.software_version};
+    for (const char *s : strings)
+    {
+        // Including the '\0' terminator.
+        size_t len = strlen(s) + 1;
+        if (offset < len)
+        {
+            *b = s[offset];
+            return true;
+        }
+        offset -= len;
+    }
+    // User section version, then the empty user name and description.
+    static const uint8_t USER_SECTION[] = {2, 0, 0};
+    if (offset < sizeof(USER_SECTION))
+    {
+        *b = USER_SECTION[offset];
+        return true;
+    }
+    return false;
+}
+
+/// Puts the next frame of the SNIP reply being sent in the output frame.
+void handle_send_snip()
+{
+    bool first = state_.snip_offset == 0;
+    set_can_frame_addressed(Defs::MTI_IDENT_INFO_REPLY, state_.snip_dst);
+    uint8_t b;
+    while (state_.output_frame.can_dlc < 8 &&
+        get_snip_byte(state_.snip_offset, &b))
+    {
+        state_.output_frame.data[state_.output_frame.can_dlc++] = b;
+        ++state_.snip_offset;
+    }
+    if (!first)
+    {
+        state_.output_frame.data[0] |= CanDefs::NOT_FIRST_FRAME;
+    }
+    if (get_snip_byte(state_.snip_offset, &b))
+    {
+        state_.output_frame.data[0] |= CanDefs::NOT_LAST_FRAME;
+    }
+    else
+    {
+        state_.snip_pending = 0;
+    }
+}
+#endif
+
 /// Handles incoming addressed message (non-datagram).
 void handle_addressed_message(Defs::MTI mti)
 {
@@ -560,6 +655,21 @@ void handle_addressed_message(Defs::MTI mti)
             }
             break;
         }
+#ifdef BOOTLOADER_SNIP
+        case Defs::MTI_IDENT_INFO_REQUEST:
+        {
+            if (state_.snip_pending)
+            {
+                // Still sending the previous reply. Re-try next round.
+                return;
+            }
+            state_.snip_pending = 1;
+            state_.snip_dst =
+                CanDefs::get_src(GET_CAN_FRAME_ID_EFF(state_.input_frame));
+            state_.snip_offset = 0;
+            break;
+        }
+#endif
 #ifdef BOOTLOADER_STREAM
         case Defs::MTI_STREAM_INITIATE_REQUEST:
         {
@@ -1067,7 +1177,11 @@ bool bootloader_loop()
             (state_.input_frame_full || state_.output_frame_full ||
                 state_.init_state != INITIALIZED ||
                 (state_.datagram_output_pending
-                    /*&& !state_.datagram_reply_waiting*/))
+                    /*&& !state_.datagram_reply_waiting*/)
+#ifdef BOOTLOADER_SNIP
+                || state_.snip_pending
+#endif
+                )
             ? 1
             : 0;
         if (g_bootloader_busy != new_busy)
@@ -1115,6 +1229,13 @@ bool bootloader_loop()
     {
         handle_send_datagram();
     }
+#ifdef BOOTLOADER_SNIP
+    if (state_.snip_pending && state_.init_state == INITIALIZED &&
+        !state_.output_frame_full)
+    {
+        handle_send_snip();
+    }
+#endif
     return false;
 }
 
