@@ -41,6 +41,15 @@
 #include <termios.h> /* tc* functions */
 #endif
 
+#if OPENMRN_FEATURE_BSD_SOCKETS
+#include <sys/socket.h>
+#ifndef ESP_PLATFORM
+// these don't exist on the ESP32 with LWiP
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#endif // ESP_PLATFORM
+#endif // OPENMRN_FEATURE_BSD_SOCKETS
+
 #include "nmranet_config.h"
 
 /// Performs a system call on an fd. If an error is returned, prints the error
@@ -95,6 +104,18 @@ void FdUtils::optimize_socket_fd(int fd)
     }
 #endif
 }
+
+#if OPENMRN_FEATURE_BSD_SOCKETS
+/// Disables the Nagle algorithm on a connected TCP socket.
+/// @param fd connected socket file descriptor.
+void FdUtils::set_nodelay(int fd)
+{
+    int val = 1;
+    // The result is ignored on purpose: some socket implementations do not
+    // support this option, and the connection works without it.
+    (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val));
+}
+#endif // OPENMRN_FEATURE_BSD_SOCKETS
 
 /// Sets the kernel settings like queuing and terminal settings for an fd
 /// that is an outgoing tty.
