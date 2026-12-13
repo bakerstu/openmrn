@@ -117,15 +117,9 @@ struct FdUtils
         }
     }
 
-    /// Disables the Nagle algorithm on a connected TCP socket, so that small
-    /// writes are sent without waiting for the ACK of earlier data. Errors are
-    /// ignored, since some socket implementations do not support the option.
-    /// Does nothing where BSD sockets are not available.
-    /// @param fd connected socket file descriptor.
-    static void set_socket_nodelay(int fd);
-
     /// Optimizes the kernel settings like socket and TCP options for an fd
-    /// that is an outgoing TCP socket.
+    /// that is an outgoing TCP socket. Disables the Nagle algorithm wherever
+    /// BSD sockets are available; the buffer settings apply on Linux only.
     /// @param fd socket file descriptor.
     static void optimize_socket_fd(int fd);
 

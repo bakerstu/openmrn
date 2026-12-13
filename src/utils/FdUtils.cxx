@@ -72,26 +72,20 @@
         }                                                                      \
     } while (0)
 
-/// Disables the Nagle algorithm on a connected TCP socket. Does nothing where
-/// BSD sockets are not available.
-/// @param fd connected socket file descriptor.
-void FdUtils::set_socket_nodelay(int fd)
-{
-#if OPENMRN_FEATURE_BSD_SOCKETS
-    int val = 1;
-    // The result is ignored on purpose: some socket implementations do not
-    // support this option, and the connection works without it.
-    (void)::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val));
-#else
-    (void)fd;
-#endif // OPENMRN_FEATURE_BSD_SOCKETS
-}
-
 /// Optimizes the kernel settings like socket and TCP options for an fd
 /// that is an outgoing TCP socket.
 /// @param fd socket file descriptor.
 void FdUtils::optimize_socket_fd(int fd)
 {
+#if OPENMRN_FEATURE_BSD_SOCKETS
+    // Disables the Nagle algorithm, so that small packets go out without
+    // waiting for more data. The result is ignored on purpose: some socket
+    // implementations do not support this option, and the connection works
+    // without it.
+    const int nodelay = 1;
+    (void)::setsockopt(
+        fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+#endif // OPENMRN_FEATURE_BSD_SOCKETS
 #ifdef __linux__
     const int rcvbuf = config_gridconnect_tcp_rcv_buffer_size();
     if (rcvbuf > 1)
