@@ -34,12 +34,23 @@
 
 #include "FdUtils.hxx"
 
+#include "openmrn_features.h"
+
 #ifdef __linux__
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <sys/stat.h>
 #include <termios.h> /* tc* functions */
 #endif
+
+#if OPENMRN_FEATURE_BSD_SOCKETS
+#include <sys/socket.h>
+#ifndef ESP_PLATFORM
+// these don't exist on the ESP32 with LWiP
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#endif // ESP_PLATFORM
+#endif // OPENMRN_FEATURE_BSD_SOCKETS
 
 #include "nmranet_config.h"
 
@@ -66,6 +77,15 @@
 /// @param fd socket file descriptor.
 void FdUtils::optimize_socket_fd(int fd)
 {
+#if OPENMRN_FEATURE_BSD_SOCKETS
+    // Disables the Nagle algorithm, so that small packets go out without
+    // waiting for more data. The result is ignored on purpose: some socket
+    // implementations do not support this option, and the connection works
+    // without it.
+    const int nodelay = 1;
+    (void)::setsockopt(
+        fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+#endif // OPENMRN_FEATURE_BSD_SOCKETS
 #ifdef __linux__
     const int rcvbuf = config_gridconnect_tcp_rcv_buffer_size();
     if (rcvbuf > 1)

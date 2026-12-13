@@ -118,7 +118,8 @@ struct FdUtils
     }
 
     /// Optimizes the kernel settings like socket and TCP options for an fd
-    /// that is an outgoing TCP socket.
+    /// that is an outgoing TCP socket. Disables the Nagle algorithm wherever
+    /// BSD sockets are available; the buffer settings apply on Linux only.
     /// @param fd socket file descriptor.
     static void optimize_socket_fd(int fd);
 

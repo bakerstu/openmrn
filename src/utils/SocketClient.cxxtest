@@ -38,6 +38,8 @@
 #include "utils/async_if_test_helper.hxx"
 #include "utils/socket_listener.hxx"
 
+#include <netinet/tcp.h>
+
 #define LISTEN_PORT 12247
 
 using namespace std::placeholders;
@@ -151,6 +153,32 @@ TEST_F(SocketClientTest, connect_host_with_timeout_fail)
         wait();
     }
     EXPECT_FALSE(sc_->is_connected());
+}
+
+/// @param fd connected socket
+/// @return true if the Nagle algorithm is disabled on the socket
+static bool is_nodelay(int fd)
+{
+    int val = 0;
+    socklen_t len = sizeof(val);
+    EXPECT_EQ(0, ::getsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, &len));
+    return val != 0;
+}
+
+TEST_F(SocketClientTest, connect_sets_nodelay)
+{
+    auto addr = SocketClient::string_to_address("127.0.0.1", LISTEN_PORT);
+    ASSERT_TRUE(addr);
+
+    int fd = SocketClient::connect(addr.get());
+    ASSERT_GE(fd, 0);
+    EXPECT_TRUE(is_nodelay(fd));
+    ::close(fd);
+
+    fd = SocketClient::connect_with_timeout(addr.get(), 1);
+    ASSERT_GE(fd, 0);
+    EXPECT_TRUE(is_nodelay(fd));
+    ::close(fd);
 }
 
 TEST_F(SocketClientTest, connect_mdns_not_published)

@@ -54,6 +54,7 @@
 
 #include "utils/socket_listener.hxx"
 
+#include "utils/FdUtils.hxx"
 #include "utils/format_utils.hxx"
 #include "utils/macros.h"
 #include "utils/logging.h"
@@ -133,9 +134,7 @@ int SocketClient::connect(struct addrinfo *addr)
         return -1;
     }
 
-    int val = 1;
-    ERRNOCHECK("setsockopt(nodelay)",
-               ::setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &val, sizeof(val)));
+    FdUtils::optimize_socket_fd(fd);
 
     return fd;
 }
@@ -203,7 +202,7 @@ int SocketClient::connect_with_timeout(struct addrinfo *addr, int timeout_sec)
         {
             LOG_ERROR("connect: %s", strerror(errno));
             close(fd);
-            return 1;
+            return -1;
         }
 
         // Connection in progress.
@@ -243,6 +242,8 @@ int SocketClient::connect_with_timeout(struct addrinfo *addr, int timeout_sec)
         close(fd);
         return -1;
     }
+
+    FdUtils::optimize_socket_fd(fd);
 
     return fd;
 }
