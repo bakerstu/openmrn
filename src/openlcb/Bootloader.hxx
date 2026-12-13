@@ -51,6 +51,10 @@
 #include "openlcb/bootloader_hal.h"
 #include "can_frame.h"
 
+// Define BOOTLOADER_SNIP before including this file to have the bootloader
+// answer Simple Node Information requests. The application then provides the
+// reply payload with bootloader_snip_payload() (see bootloader_hal.h).
+
 namespace openlcb
 {
 
@@ -91,6 +95,10 @@ struct BootloaderState
     unsigned datagram_output_pending : 1;
     // 1 if we are waiting for an incoming reply to a sent datagram
     unsigned datagram_reply_waiting : 1;
+#ifdef BOOTLOADER_SNIP
+    // 1 if a SNIP reply is being sent
+    unsigned snip_pending : 1;
+#endif
 
     NodeAlias alias;
     InitState init_state;
@@ -103,6 +111,17 @@ struct BootloaderState
 
     // Node that is sending us the stream of data.
     NodeAlias write_src_alias;
+
+#ifdef BOOTLOADER_SNIP
+    // Payload of the SNIP reply being sent, from bootloader_snip_payload().
+    const uint8_t *snip_payload;
+    // Length of snip_payload in bytes.
+    uint16_t snip_length;
+    // Offset in snip_payload of the next byte to send.
+    uint16_t snip_offset;
+    // Node that requested the SNIP reply being sent.
+    NodeAlias snip_dst;
+#endif
 
 #ifdef BOOTLOADER_STREAM
     // stream source ID of incoming data.
@@ -162,16 +181,25 @@ Atomic g_bootloader_lock;
 #endif
 
 #ifdef BOOTLOADER_STREAM
-/// Protocol support bitmask that the bootloader should export.
-#define PIP_REPLY_VALUE                                                        \
-    (Defs::DATAGRAM | Defs::STREAM | Defs::MEMORY_CONFIGURATION |              \
-        Defs::FIRMWARE_UPGRADE_ACTIVE)
+/// Protocol support bit for the Stream protocol.
+#define PIP_REPLY_STREAM Defs::STREAM
 #else
+/// Protocol support bit for the Stream protocol.
+#define PIP_REPLY_STREAM 0
+#endif
+
+#ifdef BOOTLOADER_SNIP
+/// Protocol support bit for the Simple Node Information protocol.
+#define PIP_REPLY_SNIP Defs::SIMPLE_NODE_INFORMATION
+#else
+/// Protocol support bit for the Simple Node Information protocol.
+#define PIP_REPLY_SNIP 0
+#endif
+
 /// Protocol support bitmask that the bootloader should export.
 #define PIP_REPLY_VALUE                                                        \
     (Defs::DATAGRAM | Defs::MEMORY_CONFIGURATION |                             \
-        Defs::FIRMWARE_UPGRADE_ACTIVE)
-#endif
+        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_STREAM | PIP_REPLY_SNIP)
 /// We manually convert to big-endian to store this value in .rodata.
 static const uint64_t PIP_REPLY =         //
     ((PIP_REPLY_VALUE >> 40) & 0xff) |    //
@@ -522,6 +550,34 @@ void handle_memory_config_frame()
 /// Handles incoming stream data complete message.
 void handle_stream_complete();
 
+#ifdef BOOTLOADER_SNIP
+/// Puts the next frame of the SNIP reply being sent in the output frame.
+void handle_send_snip()
+{
+    set_can_frame_addressed(Defs::MTI_IDENT_INFO_REPLY, state_.snip_dst);
+    if (state_.snip_offset != 0)
+    {
+        state_.output_frame.data[0] |= CanDefs::NOT_FIRST_FRAME;
+    }
+    // An addressed message frame has room for 6 bytes of payload after the
+    // destination alias.
+    unsigned len = state_.snip_length - state_.snip_offset;
+    if (len > 6)
+    {
+        len = 6;
+        state_.output_frame.data[0] |= CanDefs::NOT_LAST_FRAME;
+    }
+    memcpy(&state_.output_frame.data[2],
+        state_.snip_payload + state_.snip_offset, len);
+    state_.output_frame.can_dlc += len;
+    state_.snip_offset += len;
+    if (state_.snip_offset >= state_.snip_length)
+    {
+        state_.snip_pending = 0;
+    }
+}
+#endif
+
 /// Handles incoming addressed message (non-datagram).
 void handle_addressed_message(Defs::MTI mti)
 {
@@ -560,6 +616,22 @@ void handle_addressed_message(Defs::MTI mti)
             }
             break;
         }
+#ifdef BOOTLOADER_SNIP
+        case Defs::MTI_IDENT_INFO_REQUEST:
+        {
+            if (state_.snip_pending)
+            {
+                // Still sending the previous reply. Re-try next round.
+                return;
+            }
+            state_.snip_pending = 1;
+            state_.snip_dst =
+                CanDefs::get_src(GET_CAN_FRAME_ID_EFF(state_.input_frame));
+            state_.snip_payload = bootloader_snip_payload(&state_.snip_length);
+            state_.snip_offset = 0;
+            break;
+        }
+#endif
 #ifdef BOOTLOADER_STREAM
         case Defs::MTI_STREAM_INITIATE_REQUEST:
         {
@@ -1067,7 +1139,11 @@ bool bootloader_loop()
             (state_.input_frame_full || state_.output_frame_full ||
                 state_.init_state != INITIALIZED ||
                 (state_.datagram_output_pending
-                    /*&& !state_.datagram_reply_waiting*/))
+                    /*&& !state_.datagram_reply_waiting*/)
+#ifdef BOOTLOADER_SNIP
+                || state_.snip_pending
+#endif
+                )
             ? 1
             : 0;
         if (g_bootloader_busy != new_busy)
@@ -1115,6 +1191,13 @@ bool bootloader_loop()
     {
         handle_send_datagram();
     }
+#ifdef BOOTLOADER_SNIP
+    if (state_.snip_pending && state_.init_state == INITIALIZED &&
+        !state_.output_frame_full)
+    {
+        handle_send_snip();
+    }
+#endif
     return false;
 }
 

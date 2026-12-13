@@ -229,6 +229,17 @@ extern uint16_t nmranet_alias(void);
  */
 extern uint64_t nmranet_nodeid(void);
 
+/** Gets the Simple Node Information reply payload. Needed only if
+ * BOOTLOADER_SNIP is defined; the bootloader calls it each time a SNIP request
+ * arrives.
+ *
+ * @param length is set to the number of bytes in the payload.
+ * @return the payload, in the Simple Node Information reply format (version,
+ * manufacturer, model, hardware version and software version strings, then
+ * the user section). It must stay valid and unchanged until the reply has
+ * been sent. */
+extern const uint8_t *bootloader_snip_payload(uint16_t *length);
+
 #ifdef __cplusplus
 }
 #endif
