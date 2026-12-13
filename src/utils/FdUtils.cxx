@@ -75,7 +75,7 @@
 /// Disables the Nagle algorithm on a connected TCP socket. Does nothing where
 /// BSD sockets are not available.
 /// @param fd connected socket file descriptor.
-void FdUtils::set_nodelay(int fd)
+void FdUtils::set_socket_nodelay(int fd)
 {
 #if OPENMRN_FEATURE_BSD_SOCKETS
     int val = 1;

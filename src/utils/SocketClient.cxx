@@ -134,7 +134,7 @@ int SocketClient::connect(struct addrinfo *addr)
         return -1;
     }
 
-    FdUtils::set_nodelay(fd);
+    FdUtils::set_socket_nodelay(fd);
 
     return fd;
 }
@@ -243,7 +243,7 @@ int SocketClient::connect_with_timeout(struct addrinfo *addr, int timeout_sec)
         return -1;
     }
 
-    FdUtils::set_nodelay(fd);
+    FdUtils::set_socket_nodelay(fd);
 
     return fd;
 }

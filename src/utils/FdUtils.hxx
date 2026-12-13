@@ -122,7 +122,7 @@ struct FdUtils
     /// ignored, since some socket implementations do not support the option.
     /// Does nothing where BSD sockets are not available.
     /// @param fd connected socket file descriptor.
-    static void set_nodelay(int fd);
+    static void set_socket_nodelay(int fd);
 
     /// Optimizes the kernel settings like socket and TCP options for an fd
     /// that is an outgoing TCP socket.
