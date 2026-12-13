@@ -117,5 +117,42 @@ TEST_F(SNIPTest, Send)
     EXPECT_EQ("Undefined node descr", decoded.user_description);
 }
 
+TEST_F(SNIPTest, SetDescriptor)
+{
+    using std::placeholders::_1;
+    string payload;
+    EXPECT_CALL(canBus_, mwrite(StartsWith(":X19A0822AN"))).WillRepeatedly(
+        WithArg<0>(Invoke(std::bind(&record_packet, &payload, _1))));
+
+    // A replacement table, with a model name set at runtime.
+    char model[] = "Runtime model";
+    const SimpleInfoDescriptor descriptor[] = {
+        {SimpleInfoDescriptor::LITERAL_BYTE, 4, 0, nullptr},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "Mfg"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, model},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "HW"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "SW"},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 2, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::END_OF_DATA, 0, 0, nullptr}};
+    handler_.set_descriptor(descriptor);
+    send_packet(":X19DE8754N022A;");
+    wait();
+    const char kExpectedCustom[] = "\x04Mfg\0Runtime model\0HW\0SW\0\x02\0";
+    EXPECT_EQ(string(kExpectedCustom, sizeof(kExpectedCustom)), payload);
+
+    // nullptr restores the default table.
+    payload.clear();
+    handler_.set_descriptor(nullptr);
+    send_packet(":X19DE8754N022A;");
+    wait();
+    SnipDecodedData decoded;
+    decode_snip_response(payload, &decoded);
+    EXPECT_EQ("TestingTesting", decoded.manufacturer_name);
+    EXPECT_EQ("Undefined model", decoded.model_name);
+    EXPECT_EQ("Undefined node name", decoded.user_name);
+}
+
 } // anonymous namespace
 } // namespace openlcb

@@ -60,6 +60,7 @@ public:
         : IncomingMessageStateFlow(iface)
         , node_(node)
         , responseFlow_(response_flow)
+        , descriptor_(nullptr)
     {
         HASSERT(SNIP_STATIC_DATA.version == 4);
         iface->dispatcher()->register_handler(
@@ -70,6 +71,19 @@ public:
     {
         iface()->dispatcher()->unregister_handler(
             this, Defs::MTI_IDENT_INFO_REQUEST, Defs::MTI_EXACT);
+    }
+
+    /// Replaces the descriptor table that defines the SNIP reply, e.g. to
+    /// report values that are only known at runtime. Call it before the
+    /// stack is started, or on the interface's executor.
+    /// @param descriptor descriptor table, terminated by an END_OF_DATA
+    ///        entry. It, and any strings it points to, must stay valid until
+    ///        it is replaced or this handler is destroyed. nullptr restores
+    ///        the default table, built from SNIP_STATIC_DATA and
+    ///        SNIP_DYNAMIC_FILENAME.
+    void set_descriptor(const SimpleInfoDescriptor *descriptor)
+    {
+        descriptor_ = descriptor;
     }
 
     Action entry() OVERRIDE
@@ -84,7 +98,14 @@ public:
     Action send_response_request()
     {
         auto *b = get_allocation_result(responseFlow_);
-        b->data()->reset(nmsg(), SNIP_DYNAMIC_FILENAME == nullptr ? SNIP_STATIC_RESPONSE : SNIP_RESPONSE, Defs::MTI_IDENT_INFO_REPLY);
+        const SimpleInfoDescriptor *descriptor = descriptor_;
+        if (!descriptor)
+        {
+            descriptor = SNIP_DYNAMIC_FILENAME == nullptr
+                ? SNIP_STATIC_RESPONSE
+                : SNIP_RESPONSE;
+        }
+        b->data()->reset(nmsg(), descriptor, Defs::MTI_IDENT_INFO_REPLY);
         responseFlow_->send(b);
         return release_and_exit();
     }
@@ -97,6 +118,8 @@ private:
 
     Node* node_;
     SimpleInfoFlow *responseFlow_;
+    /// Descriptor table set by set_descriptor(), or nullptr for the default.
+    const SimpleInfoDescriptor *descriptor_;
 };
 
 /// Holds the data we decoded from a SNIP response.

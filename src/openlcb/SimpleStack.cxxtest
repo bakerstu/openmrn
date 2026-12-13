@@ -1,5 +1,6 @@
 #include "executor/Notifiable.hxx"
 #include "openlcb/PIPClient.hxx"
+#include "openlcb/SNIPClient.hxx"
 #include "openlcb/SimpleNodeInfoMockUserFile.hxx"
 #include "openlcb/SimpleStack.hxx"
 #include "utils/async_if_test_helper.hxx"
@@ -31,6 +32,51 @@ public:
     }
 } d;
 
+/// Checks that set_snip_descriptor() changes the SNIP replies of a stack,
+/// and that nullptr restores the default, by sending SNIP requests from the
+/// stack's node to itself.
+/// @param stack stack to check
+static void check_snip_descriptor(SimpleStackBase *stack)
+{
+    // Sends a SNIP request from the stack's node to itself, and returns the
+    // reply. The stack's executor has no thread of its own in this test, so
+    // this loops it here instead of blocking in invoke_flow().
+    auto query = [stack]() {
+        SNIPClient client(stack->service());
+        bool done = false;
+        BufferPtr<SNIPClientRequest> b(client.alloc());
+        b->data()->reset(stack->node(), NodeHandle(stack->node()->node_id()));
+        b->data()->done.reset(new TempNotifiable([&done]() { done = true; }));
+        client.send(b->ref());
+        while (!done)
+        {
+            stack->executor()->loop_some();
+        }
+        EXPECT_EQ(0, b->data()->resultCode);
+        return b->data()->response;
+    };
+
+    char model[] = "Runtime model";
+    const SimpleInfoDescriptor descriptor[] = {
+        {SimpleInfoDescriptor::LITERAL_BYTE, 4, 0, nullptr},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "Mfg"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, model},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "HW"},
+        {SimpleInfoDescriptor::C_STRING, 0, 0, "SW"},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 2, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::LITERAL_BYTE, 0, 0, nullptr},
+        {SimpleInfoDescriptor::END_OF_DATA, 0, 0, nullptr}};
+    stack->set_snip_descriptor(descriptor);
+    const char kExpected[] = "\x04Mfg\0Runtime model\0HW\0SW\0\x02\0";
+    EXPECT_EQ(string(kExpected, sizeof(kExpected)), query());
+
+    stack->set_snip_descriptor(nullptr);
+    SnipDecodedData decoded;
+    decode_snip_response(query(), &decoded);
+    EXPECT_EQ(SNIP_STATIC_DATA.model_name, decoded.model_name);
+}
+
 class SimpleCanStackTest : public AsyncCanTest
 {
 protected:
@@ -43,6 +89,11 @@ protected:
 
 TEST_F(SimpleCanStackTest, create)
 {
+}
+
+TEST_F(SimpleCanStackTest, SnipDescriptor)
+{
+    check_snip_descriptor(&stack_);
 }
 
 TEST_F(SimpleCanStackTest, FirmwareUpdateSupport)
@@ -95,6 +146,11 @@ protected:
 
 TEST_F(SimpleTcpStackTest, create)
 {
+}
+
+TEST_F(SimpleTcpStackTest, SnipDescriptor)
+{
+    check_snip_descriptor(&stack_);
 }
 
 class SimpleStackFactoryResetTest : public AsyncCanTest

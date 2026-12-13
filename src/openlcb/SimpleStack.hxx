@@ -144,6 +144,15 @@ public:
     /// (as defined by the NodeID argument of the constructor).
     virtual Node *node() = 0;
 
+    /// Replaces the descriptor table that the stack's SNIP handler builds its
+    /// replies from, e.g. to report values that are only known at runtime.
+    /// See SNIPHandler::set_descriptor().
+    /// @param descriptor descriptor table, terminated by an END_OF_DATA
+    ///        entry, or nullptr to restore the default table. It must stay
+    ///        valid until it is replaced or the stack is destroyed.
+    virtual void set_snip_descriptor(
+        const SimpleInfoDescriptor *descriptor) = 0;
+
     /// @return the handler for the memory configuration protocol. This is
     /// needed for registering additional memory spaces.
     MemoryConfigHandler *memory_config_handler()
@@ -688,6 +697,13 @@ public:
         return &node_;
     }
 
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
+    {
+        snipHandler_.set_descriptor(descriptor);
+    }
+
 private:
     static const auto PIP_RESPONSE = Defs::EVENT_EXCHANGE | Defs::DATAGRAM |
         Defs::MEMORY_CONFIGURATION | Defs::ABBREVIATED_DEFAULT_CDI |
@@ -730,6 +746,13 @@ public:
     Node *node() override
     {
         return &node_;
+    }
+
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
+    {
+        snipHandler_.set_descriptor(descriptor);
     }
 
 private:
@@ -780,6 +803,13 @@ public:
     Node *node() override
     {
         return &trainNode_;
+    }
+
+    /// Replaces the descriptor table of the stack's SNIP handler.
+    /// @param descriptor descriptor table, or nullptr for the default
+    void set_snip_descriptor(const SimpleInfoDescriptor *descriptor) override
+    {
+        snipHandler_.set_descriptor(descriptor);
     }
 
 private:
