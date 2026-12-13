@@ -1,5 +1,6 @@
 #include "executor/Notifiable.hxx"
 #include "openlcb/PIPClient.hxx"
+#include "openlcb/SNIPClient.hxx"
 #include "openlcb/SimpleNodeInfoMockUserFile.hxx"
 #include "openlcb/SimpleStack.hxx"
 #include "utils/async_if_test_helper.hxx"
@@ -31,57 +32,28 @@ public:
     }
 } d;
 
-/// Receives SNIP replies on a stack's interface.
-class SnipReplyRecorder : public MessageHandler
-{
-public:
-    /// Constructor.
-    /// @param iface interface to receive the replies on
-    SnipReplyRecorder(If *iface)
-        : iface_(iface)
-    {
-        iface_->dispatcher()->register_handler(
-            this, Defs::MTI_IDENT_INFO_REPLY, Defs::MTI_EXACT);
-    }
-
-    ~SnipReplyRecorder()
-    {
-        iface_->dispatcher()->unregister_handler(
-            this, Defs::MTI_IDENT_INFO_REPLY, Defs::MTI_EXACT);
-    }
-
-    void send(Buffer<GenMessage> *message, unsigned priority) override
-    {
-        // Copies the payload, rather than moving it out of the message.
-        payload_ = message->data()->payload;
-        done_ = true;
-        message->unref();
-    }
-
-    If *iface_; ///< interface the replies are received on
-    string payload_; ///< payload of the last reply
-    bool done_ = false; ///< true once a reply has been received
-};
-
 /// Checks that set_snip_descriptor() changes the SNIP replies of a stack,
 /// and that nullptr restores the default, by sending SNIP requests from the
 /// stack's node to itself.
 /// @param stack stack to check
 static void check_snip_descriptor(SimpleStackBase *stack)
 {
-    // Sends a SNIP request to the stack's node, and returns the reply.
+    // Sends a SNIP request from the stack's node to itself, and returns the
+    // reply. The stack's executor has no thread of its own in this test, so
+    // this loops it here instead of blocking in invoke_flow().
     auto query = [stack]() {
-        SnipReplyRecorder recorder(stack->iface());
-        auto *b = stack->iface()->addressed_message_write_flow()->alloc();
-        NodeID id = stack->node()->node_id();
-        b->data()->reset(
-            Defs::MTI_IDENT_INFO_REQUEST, id, NodeHandle(id), EMPTY_PAYLOAD);
-        stack->iface()->addressed_message_write_flow()->send(b);
-        while (!recorder.done_)
+        SNIPClient client(stack->service());
+        bool done = false;
+        BufferPtr<SNIPClientRequest> b(client.alloc());
+        b->data()->reset(stack->node(), NodeHandle(stack->node()->node_id()));
+        b->data()->done.reset(new TempNotifiable([&done]() { done = true; }));
+        client.send(b->ref());
+        while (!done)
         {
             stack->executor()->loop_some();
         }
-        return recorder.payload_;
+        EXPECT_EQ(0, b->data()->resultCode);
+        return b->data()->response;
     };
 
     char model[] = "Runtime model";
