@@ -42,7 +42,6 @@
 #include <fcntl.h>
 #endif
 
-#include "openmrn_features.h"
 #include "utils/logging.h"
 #include "utils/macros.h"
 
@@ -118,18 +117,17 @@ struct FdUtils
         }
     }
 
+    /// Disables the Nagle algorithm on a connected TCP socket, so that small
+    /// writes are sent without waiting for the ACK of earlier data. Errors are
+    /// ignored, since some socket implementations do not support the option.
+    /// Does nothing where BSD sockets are not available.
+    /// @param fd connected socket file descriptor.
+    static void set_nodelay(int fd);
+
     /// Optimizes the kernel settings like socket and TCP options for an fd
     /// that is an outgoing TCP socket.
     /// @param fd socket file descriptor.
     static void optimize_socket_fd(int fd);
-
-#if OPENMRN_FEATURE_BSD_SOCKETS
-    /// Disables the Nagle algorithm on a connected TCP socket, so that small
-    /// writes are sent without waiting for the ACK of earlier data. Errors are
-    /// ignored, since some socket implementations do not support the option.
-    /// @param fd connected socket file descriptor.
-    static void set_nodelay(int fd);
-#endif
 
     /// Sets the kernel settings like queuing and terminal settings for an fd
     /// that is an outgoing tty.
