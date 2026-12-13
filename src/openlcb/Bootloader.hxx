@@ -51,35 +51,9 @@
 #include "openlcb/bootloader_hal.h"
 #include "can_frame.h"
 
-#ifdef BOOTLOADER_SNIP
 // Define BOOTLOADER_SNIP before including this file to have the bootloader
-// answer Simple Node Information requests. The reply carries the strings of
-// SNIP_STATIC_DATA, which the application must define, and an empty user name
-// and description.
-//
-// To report a string that is only known at runtime, define the matching
-// BOOTLOADER_SNIP_* macro below to an expression that gives a '\0'-terminated
-// string, e.g. a function call. It is evaluated for every reply frame, and it
-// must not change while a reply is being sent.
-#include "openlcb/SimpleNodeInfoDefs.hxx"
-
-#ifndef BOOTLOADER_SNIP_MANUFACTURER_NAME
-/// SNIP manufacturer name that the bootloader reports.
-#define BOOTLOADER_SNIP_MANUFACTURER_NAME SNIP_STATIC_DATA.manufacturer_name
-#endif
-#ifndef BOOTLOADER_SNIP_MODEL_NAME
-/// SNIP model name that the bootloader reports.
-#define BOOTLOADER_SNIP_MODEL_NAME SNIP_STATIC_DATA.model_name
-#endif
-#ifndef BOOTLOADER_SNIP_HARDWARE_VERSION
-/// SNIP hardware version that the bootloader reports.
-#define BOOTLOADER_SNIP_HARDWARE_VERSION SNIP_STATIC_DATA.hardware_version
-#endif
-#ifndef BOOTLOADER_SNIP_SOFTWARE_VERSION
-/// SNIP software version that the bootloader reports.
-#define BOOTLOADER_SNIP_SOFTWARE_VERSION SNIP_STATIC_DATA.software_version
-#endif
-#endif
+// answer Simple Node Information requests. The application then provides the
+// reply payload with bootloader_snip_payload() (see bootloader_hal.h).
 
 namespace openlcb
 {
@@ -139,10 +113,14 @@ struct BootloaderState
     NodeAlias write_src_alias;
 
 #ifdef BOOTLOADER_SNIP
+    // Payload of the SNIP reply being sent, from bootloader_snip_payload().
+    const uint8_t *snip_payload;
+    // Length of snip_payload in bytes.
+    uint16_t snip_length;
+    // Offset in snip_payload of the next byte to send.
+    uint16_t snip_offset;
     // Node that requested the SNIP reply being sent.
     NodeAlias snip_dst;
-    // Offset in the SNIP reply payload of the next byte to send.
-    uint16_t snip_offset;
 #endif
 
 #ifdef BOOTLOADER_STREAM
@@ -202,6 +180,14 @@ volatile unsigned g_bootloader_busy = 1;
 Atomic g_bootloader_lock;
 #endif
 
+#ifdef BOOTLOADER_STREAM
+/// Protocol support bit for the Stream protocol.
+#define PIP_REPLY_STREAM Defs::STREAM
+#else
+/// Protocol support bit for the Stream protocol.
+#define PIP_REPLY_STREAM 0
+#endif
+
 #ifdef BOOTLOADER_SNIP
 /// Protocol support bit for the Simple Node Information protocol.
 #define PIP_REPLY_SNIP Defs::SIMPLE_NODE_INFORMATION
@@ -210,17 +196,10 @@ Atomic g_bootloader_lock;
 #define PIP_REPLY_SNIP 0
 #endif
 
-#ifdef BOOTLOADER_STREAM
-/// Protocol support bitmask that the bootloader should export.
-#define PIP_REPLY_VALUE                                                        \
-    (Defs::DATAGRAM | Defs::STREAM | Defs::MEMORY_CONFIGURATION |              \
-        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_SNIP)
-#else
 /// Protocol support bitmask that the bootloader should export.
 #define PIP_REPLY_VALUE                                                        \
     (Defs::DATAGRAM | Defs::MEMORY_CONFIGURATION |                             \
-        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_SNIP)
-#endif
+        Defs::FIRMWARE_UPGRADE_ACTIVE | PIP_REPLY_STREAM | PIP_REPLY_SNIP)
 /// We manually convert to big-endian to store this value in .rodata.
 static const uint64_t PIP_REPLY =         //
     ((PIP_REPLY_VALUE >> 40) & 0xff) |    //
@@ -572,67 +551,27 @@ void handle_memory_config_frame()
 void handle_stream_complete();
 
 #ifdef BOOTLOADER_SNIP
-/// Gets one byte of the SNIP reply payload: the SNIP_STATIC_DATA version, the
-/// BOOTLOADER_SNIP_* strings, then the user section, which has a version and an
-/// empty user name and description.
-///
-/// @param offset byte offset in the reply payload
-/// @param b set to the byte at offset
-///
-/// @return false if offset is past the end of the reply payload
-bool get_snip_byte(unsigned offset, uint8_t *b)
-{
-    if (offset == 0)
-    {
-        *b = SNIP_STATIC_DATA.version;
-        return true;
-    }
-    --offset;
-    const char *const strings[] = {BOOTLOADER_SNIP_MANUFACTURER_NAME,
-        BOOTLOADER_SNIP_MODEL_NAME, BOOTLOADER_SNIP_HARDWARE_VERSION,
-        BOOTLOADER_SNIP_SOFTWARE_VERSION};
-    for (const char *s : strings)
-    {
-        // Including the '\0' terminator.
-        size_t len = strlen(s) + 1;
-        if (offset < len)
-        {
-            *b = s[offset];
-            return true;
-        }
-        offset -= len;
-    }
-    // User section version, then the empty user name and description.
-    static const uint8_t USER_SECTION[] = {2, 0, 0};
-    if (offset < sizeof(USER_SECTION))
-    {
-        *b = USER_SECTION[offset];
-        return true;
-    }
-    return false;
-}
-
 /// Puts the next frame of the SNIP reply being sent in the output frame.
 void handle_send_snip()
 {
-    bool first = state_.snip_offset == 0;
     set_can_frame_addressed(Defs::MTI_IDENT_INFO_REPLY, state_.snip_dst);
-    uint8_t b;
-    while (state_.output_frame.can_dlc < 8 &&
-        get_snip_byte(state_.snip_offset, &b))
-    {
-        state_.output_frame.data[state_.output_frame.can_dlc++] = b;
-        ++state_.snip_offset;
-    }
-    if (!first)
+    if (state_.snip_offset != 0)
     {
         state_.output_frame.data[0] |= CanDefs::NOT_FIRST_FRAME;
     }
-    if (get_snip_byte(state_.snip_offset, &b))
+    // An addressed message frame has room for 6 bytes of payload after the
+    // destination alias.
+    unsigned len = state_.snip_length - state_.snip_offset;
+    if (len > 6)
     {
+        len = 6;
         state_.output_frame.data[0] |= CanDefs::NOT_LAST_FRAME;
     }
-    else
+    memcpy(&state_.output_frame.data[2],
+        state_.snip_payload + state_.snip_offset, len);
+    state_.output_frame.can_dlc += len;
+    state_.snip_offset += len;
+    if (state_.snip_offset >= state_.snip_length)
     {
         state_.snip_pending = 0;
     }
@@ -688,6 +627,7 @@ void handle_addressed_message(Defs::MTI mti)
             state_.snip_pending = 1;
             state_.snip_dst =
                 CanDefs::get_src(GET_CAN_FRAME_ID_EFF(state_.input_frame));
+            state_.snip_payload = bootloader_snip_payload(&state_.snip_length);
             state_.snip_offset = 0;
             break;
         }

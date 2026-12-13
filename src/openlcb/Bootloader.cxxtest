@@ -3,10 +3,6 @@
 
 #define BOOTLOADER_STREAM
 #define BOOTLOADER_SNIP
-/// SNIP model name that the bootloader reports, which a test can change at
-/// runtime.
-char g_snip_model_name[41] = "Model";
-#define BOOTLOADER_SNIP_MODEL_NAME g_snip_model_name
 #define WRITE_BUFFER_SIZE 256
 #include "openlcb/Bootloader.hxx"
 #include "openlcb/BootloaderClient.hxx"
@@ -30,9 +26,13 @@ namespace openlcb
 
 extern long long DATAGRAM_RESPONSE_TIMEOUT_NSEC;
 
-/// SNIP values that the bootloader reports.
-extern const SimpleNodeStaticValues SNIP_STATIC_DATA = {
-    4, "Mfg", "Model", "HW", "SW"};
+/// Default SNIP reply payload: 04 "Mfg" 00 "Model" 00 "HW" 00 "SW" 00, then
+/// the user section: 02 00 00.
+static const char DEFAULT_SNIP_PAYLOAD[] = "\x04Mfg\0Model\0HW\0SW\0\x02\0";
+
+/// SNIP reply payload that bootloader_snip_payload() returns. A test can
+/// change it.
+string g_snip_payload(DEFAULT_SNIP_PAYLOAD, sizeof(DEFAULT_SNIP_PAYLOAD));
 
 namespace
 {
@@ -183,6 +183,12 @@ uint16_t nmranet_alias()
 extern uint64_t nmranet_nodeid()
 {
     return g_mock_bootloader_hal->nmranet_nodeid();
+}
+
+const uint8_t *bootloader_snip_payload(uint16_t *length)
+{
+    *length = g_snip_payload.size();
+    return reinterpret_cast<const uint8_t *>(g_snip_payload.data());
 }
 
 void checksum_data(const void *data, uint32_t size, uint32_t *checksum)
@@ -582,7 +588,7 @@ TEST_F(BootloaderTest, PIPReply)
 {
     proper_startup();
 
-    // Includes Simple Node Information.
+    // PIP reply.
     expect_packet(":X196684AAN0321701010000000;");
     send_packet(":X19828321N04AA;");
     wait();
@@ -610,14 +616,13 @@ TEST_F(BootloaderTest, SnipReply)
     exit_bootloader();
 }
 
-TEST_F(BootloaderTest, SnipRuntimeModelName)
+TEST_F(BootloaderTest, SnipPayloadFromApplication)
 {
     proper_startup();
 
-    // The model name comes from BOOTLOADER_SNIP_MODEL_NAME, which can change
-    // at runtime; the other strings still come from SNIP_STATIC_DATA.
-    strcpy(g_snip_model_name, "Rt");
-    // 04 "Mfg" 00 "Rt" 00 "HW" 00 "SW" 00, then the user section: 02 00 00.
+    // The payload comes from bootloader_snip_payload() at each request.
+    static const char PAYLOAD[] = "\x04Mfg\0Rt\0HW\0SW\0\x02\0";
+    g_snip_payload.assign(PAYLOAD, sizeof(PAYLOAD));
     {
         ::testing::InSequence seq;
         expect_packet(":X19A084AAN1321044D66670052;");
@@ -627,7 +632,23 @@ TEST_F(BootloaderTest, SnipRuntimeModelName)
     send_packet(":X19DE8321N04AA;");
     wait();
     Mock::VerifyAndClear(&canBus_);
-    strcpy(g_snip_model_name, "Model");
+    g_snip_payload.assign(DEFAULT_SNIP_PAYLOAD, sizeof(DEFAULT_SNIP_PAYLOAD));
+
+    exit_bootloader();
+}
+
+TEST_F(BootloaderTest, SnipPayloadFitsOneFrame)
+{
+    proper_startup();
+
+    // A payload of exactly 6 bytes goes out in a single frame, which is both
+    // the first and the last.
+    g_snip_payload.assign("\x04" "AB\0\0\0", 6);
+    expect_packet(":X19A084AAN0321044142000000;");
+    send_packet(":X19DE8321N04AA;");
+    wait();
+    Mock::VerifyAndClear(&canBus_);
+    g_snip_payload.assign(DEFAULT_SNIP_PAYLOAD, sizeof(DEFAULT_SNIP_PAYLOAD));
 
     exit_bootloader();
 }
