@@ -183,8 +183,9 @@ TEST(DefsTest, GetInputConfigureRespPayload)
     Defs::Payload expected;
 
     result = Defs::get_input_configure_resp_payload(
-        Defs::INPUT_UNSUPPORTED_CONFIGURE);
-    expected = "\x41\xd2\xc3\x7a"s "\x83\x06"s "\x00\x02"s "\x20\x02"s;
+        Defs::INPUT_UNSUPPORTED_CONFIGURE, 3);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x06"s "\x00\x03"s
+               "\x20\x02\x03"s;
     append_expected_crc(&expected);
     EXPECT_EQ(expected, result);
 }

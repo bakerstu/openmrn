@@ -128,7 +128,8 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
                 (const Defs::InputConfigure *)p.data();
             Defs::InputError error =
                 hwIf_->input_configure(ic->input_, ic->config_);
-            txFlow_->send_packet(Defs::get_input_configure_resp_payload(error));
+            txFlow_->send_packet(
+                Defs::get_input_configure_resp_payload(error, ic->input_));
             break;
         }
         case Defs::RESP_INPUT_STATE:
@@ -142,11 +143,11 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
             }
             const Defs::InputErrorResponse *ier =
                 (const Defs::InputErrorResponse *)p.data();
-            uint16_t error = be16toh(ier->error_);
-            if (error != Defs::INPUT_SUCCESS)
+            uint16_t err = be16toh(ier->error_);
+            if (err != Defs::INPUT_SUCCESS)
             {
-                LOG(WARNING, "[ModemInput] Response 0x%04x error 0x%04x.",
-                    b->data()->command(), error);
+                // The command is the response with the response bit cleared.
+                error(b->data()->command() & ~Defs::RESPONSE, ier->input_, err);
             }
             break;
         }
@@ -159,20 +160,38 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
             }
             const Defs::InputStateQueryResponse *isqr =
                 (const Defs::InputStateQueryResponse *)p.data();
-            uint16_t error = be16toh(isqr->error_);
-            if (error == Defs::INPUT_SUCCESS)
+            uint16_t err = be16toh(isqr->error_);
+            if (err == Defs::INPUT_SUCCESS)
             {
                 hwIf_->input_state(isqr->input_, isqr->value_);
             }
             else
             {
-                LOG(WARNING,
-                    "[ModemInput] Input %u state query error 0x%04x.",
-                    isqr->input_, error);
+                error(Defs::CMD_INPUT_STATE_QUERY, isqr->input_, err);
             }
             break;
         }
     }
+}
+
+//
+// Input::error()
+//
+void Input::error(uint16_t command, uint8_t input, uint16_t error)
+{
+    uint32_t mask = UINT32_C(1) << (input % 32);
+    if (warned_[input / 32] & mask)
+    {
+        LOG(VERBOSE, "[ModemInput] Input %u command 0x%04x error 0x%04x.",
+            input, command, error);
+    }
+    else
+    {
+        warned_[input / 32] |= mask;
+        LOG(WARNING, "[ModemInput] Input %u command 0x%04x error 0x%04x.",
+            input, command, error);
+    }
+    hwIf_->input_error(command, input, error);
 }
 
 } // namespace traction_modem

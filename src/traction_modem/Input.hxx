@@ -61,17 +61,22 @@ public:
     /// Destructor.
     ~Input();
 
-    /// Report an input state to the decoder.
+    /// Report an input state to the decoder. An error response is reported
+    /// through ModemTrainHwInterface::input_error().
     /// @param input input number
     /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
     void state(uint8_t input, uint8_t value);
 
-    /// Query an input state from the decoder. The result is reported through
-    /// ModemTrainHwInterface::input_state().
+    /// Query an input state from the decoder. A successful result is reported
+    /// through ModemTrainHwInterface::input_state() and an error response
+    /// through ModemTrainHwInterface::input_error(). This is fire-and-forget:
+    /// there is no timeout, so if the decoder does not answer, or answers with
+    /// a malformed response, neither is called.
     /// @param input input number
     void query(uint8_t input);
 
-    /// Configure an input of the decoder.
+    /// Configure an input of the decoder. An error response is reported
+    /// through ModemTrainHwInterface::input_error().
     /// @param input input number
     /// @param config configuration, see Defs::InputConfig
     void configure(uint8_t input, uint8_t config);
@@ -82,9 +87,21 @@ private:
     /// @param prio message priority
     void send(Buffer<Message> *buf, unsigned prio) override;
 
+    /// Log and report an error response to an input command. The first error
+    /// for each input is logged as a warning, later ones only at VERBOSE, so a
+    /// periodic report of an input the decoder does not support does not flood
+    /// the log.
+    /// @param command command the decoder rejected
+    /// @param input input number
+    /// @param error error code, see Defs::InputError
+    void error(uint16_t command, uint8_t input, uint16_t error);
+
     TxInterface *txFlow_; ///< reference to the transmit flow
     RxInterface *rxFlow_; ///< reference to the receive flow
     ModemTrainHwInterface *hwIf_; ///< hardware specific interface
+    /// one bit per input, set once an error for that input has been logged as
+    /// a warning
+    uint32_t warned_[256 / 32] = {};
 };
 
 } // namespace traction_modem

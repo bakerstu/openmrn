@@ -145,6 +145,16 @@ public:
     {
     }
 
+    /// Report an error response from the decoder to an input command sent by
+    /// the modem.
+    /// @param command command the decoder rejected: Defs::CMD_INPUT_STATE,
+    ///        Defs::CMD_INPUT_STATE_QUERY or Defs::CMD_INPUT_CONFIGURE
+    /// @param input input number, from the response
+    /// @param error error code, see Defs::InputError
+    virtual void input_error(uint16_t command, uint8_t input, uint16_t error)
+    {
+    }
+
     /// Handle an input state query from the decoder to the modem.
     /// @param input input number
     /// @param value location to store the input value: 0 = off, non-zero =

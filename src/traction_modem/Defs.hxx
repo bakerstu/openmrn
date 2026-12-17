@@ -218,7 +218,7 @@ struct Defs
     /// Length of the data payload of an input state packet.
     static constexpr unsigned LEN_INPUT_STATE = 2;
     /// Length of the data payload of an input state response packet.
-    static constexpr unsigned LEN_INPUT_STATE_RESP = 2;
+    static constexpr unsigned LEN_INPUT_STATE_RESP = 3;
     /// Length of the data payload of an input state query packet.
     static constexpr unsigned LEN_INPUT_STATE_QUERY = 1;
     /// Length of the data payload of an input state query response packet.
@@ -226,7 +226,7 @@ struct Defs
     /// Length of the data payload of an input configure packet.
     static constexpr unsigned LEN_INPUT_CONFIGURE = 2;
     /// Length of the data payload of an input configure response packet.
-    static constexpr unsigned LEN_INPUT_CONFIGURE_RESP = 2;
+    static constexpr unsigned LEN_INPUT_CONFIGURE_RESP = 3;
     /// Length of the data payload of a set estop packet.
     static constexpr unsigned LEN_MEM_R = 6;
     /// Base length of the data, add the number of payload bytes.
@@ -443,12 +443,13 @@ struct Defs
         "InputConfigure struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<InputConfigure>::value == true);
 
-    /// Structure of an input response that carries only an error code: input
-    /// state response and input configure response.
+    /// Structure of an input response that carries an error code and the
+    /// input number: input state response and input configure response.
     struct InputErrorResponse
     {
         Header header_; ///< packet header
         uint16_t error_; ///< error code
+        uint8_t input_; ///< input number
         uint8_t end; ///< used for alignment and length validation only
     };
     static_assert(
@@ -635,12 +636,15 @@ struct Defs
 
     /// Computes the payload of an input configure response.
     /// @param error error code, see InputError
+    /// @param input input number
     /// @return wire formatted payload
-    static Payload get_input_configure_resp_payload(uint16_t error)
+    static Payload get_input_configure_resp_payload(
+        uint16_t error, uint8_t input)
     {
         Payload p;
         prepare(&p, RESP_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE_RESP);
         append_uint16(&p, error);
+        append_uint8(&p, input);
 
         append_crc(&p);
         return p;

@@ -98,26 +98,62 @@ TEST_F(InputTest, StateQueryResponse)
     receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\xff"s "\xc8"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
 
-    // Unsupported input, not reported.
-    EXPECT_CALL(mHwIf_, input_state(_, _)).Times(0);
+    // Unsupported input, reported as an error with the input from the
+    // response.
+    EXPECT_CALL(mHwIf_, input_error(
+                            Defs::CMD_INPUT_STATE_QUERY, 7, 0x2001)).Times(1);
     receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\x07"s "\x01"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
 
-    // Too short, not reported.
-    EXPECT_CALL(mHwIf_, input_state(_, _)).Times(0);
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\x07"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+    // Too short, dropped. The non-zero first byte would be read as an error
+    // if the length were not checked, and the strict mock would catch the
+    // unexpected input_error() call.
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\x07"s);
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\xff"s);
 }
 
-TEST_F(InputTest, ErrorResponses)
+TEST_F(InputTest, StateResponse)
 {
     using namespace std::literals;
 
-    // These only log; the strict mocks verify that nothing else happens.
-    receive(Defs::RESP_INPUT_STATE, "\x00\x00"s);
+    // Success, not reported. Any input_error() call fails the strict mock.
+    receive(Defs::RESP_INPUT_STATE, "\x00\x00"s "\xff"s);
+
+    // Error, reported with the input from the response.
+    EXPECT_CALL(mHwIf_, input_error(Defs::CMD_INPUT_STATE, 255, 0x2001))
+        .Times(1);
+    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Repeated errors are still all reported; only the logging is reduced.
+    EXPECT_CALL(mHwIf_, input_error(Defs::CMD_INPUT_STATE, 9, 0x2001))
+        .Times(2);
+    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x09"s);
+    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x09"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Too short, dropped. The non-zero error would be reported if the length
+    // were not checked, and the strict mock would catch the input_error()
+    // call.
     receive(Defs::RESP_INPUT_STATE, "\x20\x01"s);
+    receive(Defs::RESP_INPUT_STATE, "\x20"s);
     receive(Defs::RESP_INPUT_STATE, ""s);
-    receive(Defs::RESP_INPUT_CONFIGURE, "\x00\x00"s);
+}
+
+TEST_F(InputTest, ConfigureResponse)
+{
+    using namespace std::literals;
+
+    // Success, not reported.
+    receive(Defs::RESP_INPUT_CONFIGURE, "\x00\x00"s "\x03"s);
+
+    // Error, reported with the input from the response.
+    EXPECT_CALL(mHwIf_,
+        input_error(Defs::CMD_INPUT_CONFIGURE, 3, 0x2002)).Times(1);
+    receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\x03"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Too short, dropped.
     receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s);
 }
 
@@ -163,7 +199,7 @@ TEST_F(InputTest, ConfigureCommand)
     EXPECT_CALL(mHwIf_, input_configure(3, Defs::INPUT_ANALOG))
         .WillOnce(Return(Defs::INPUT_SUCCESS));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_resp_payload(
-                              Defs::INPUT_SUCCESS)))
+                              Defs::INPUT_SUCCESS, 3)))
         .Times(1);
     receive(Defs::CMD_INPUT_CONFIGURE, "\x03\x01"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
@@ -173,7 +209,7 @@ TEST_F(InputTest, ConfigureCommand)
     EXPECT_CALL(mHwIf_, input_configure(3, Defs::OUTPUT_DIGITAL))
         .WillOnce(Return(Defs::INPUT_UNSUPPORTED_CONFIGURE));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_resp_payload(
-                              Defs::INPUT_UNSUPPORTED_CONFIGURE)))
+                              Defs::INPUT_UNSUPPORTED_CONFIGURE, 3)))
         .Times(1);
     receive(Defs::CMD_INPUT_CONFIGURE, "\x03\x02"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
