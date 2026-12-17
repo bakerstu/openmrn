@@ -35,6 +35,8 @@
 #ifndef _TRACTION_MODEM_INPUT_HXX_
 #define _TRACTION_MODEM_INPUT_HXX_
 
+#include <cstring>
+
 #include "traction_modem/Message.hxx"
 
 namespace traction_modem
@@ -48,6 +50,9 @@ class RxInterface;
 /// Object for input messages in both directions. Sends input commands to the
 /// decoder and handles the responses. Also answers input state query and input
 /// configure commands from the decoder, using ModemTrainHwInterface.
+///
+/// Input State (CMD_INPUT_STATE) only ever goes from the modem to the decoder.
+/// The decoder never sends it, so it is not handled here.
 class Input : public PacketFlowInterface
 {
 public:
@@ -81,6 +86,14 @@ public:
     /// @param config configuration, see Defs::InputConfig
     void configure(uint8_t input, uint8_t config);
 
+    /// Forget which errors have been logged as warnings, so the next error for
+    /// each input and command is a warning again. Called on link up, since the
+    /// decoder may have changed.
+    void reset_warnings()
+    {
+        std::memset(warned_, 0, sizeof(warned_));
+    }
+
 private:
     /// Receive handler for input commands and responses.
     /// @param buf incoming message
@@ -88,20 +101,45 @@ private:
     void send(Buffer<Message> *buf, unsigned prio) override;
 
     /// Log and report an error response to an input command. The first error
-    /// for each input is logged as a warning, later ones only at VERBOSE, so a
-    /// periodic report of an input the decoder does not support does not flood
-    /// the log.
+    /// for each input and command is logged as a warning, later ones only at
+    /// VERBOSE, so a periodic report of an input the decoder does not support
+    /// does not flood the log. A success response for that input and command,
+    /// or reset_warnings(), makes the next error a warning again.
     /// @param command command the decoder rejected
     /// @param input input number
-    /// @param error error code, see Defs::InputError
-    void error(uint16_t command, uint8_t input, uint16_t error);
+    /// @param err error code, see Defs::InputError
+    void error(uint16_t command, uint8_t input, uint16_t err);
+
+    /// Handle a success response to an input command: the next error for this
+    /// input and command is logged as a warning again.
+    /// @param command command the decoder accepted
+    /// @param input input number
+    void success(uint16_t command, uint8_t input)
+    {
+        warned_[warned_index(command)][input / 32] &=
+            ~(UINT32_C(1) << (input % 32));
+    }
+
+    /// Index into warned_ for a command.
+    /// @param command CMD_INPUT_STATE, CMD_INPUT_STATE_QUERY or
+    ///        CMD_INPUT_CONFIGURE
+    /// @return index, 0 to WARNED_COMMANDS - 1
+    static unsigned warned_index(uint16_t command)
+    {
+        return command - Defs::CMD_INPUT_STATE;
+    }
+
+    /// Number of commands that warned_ tracks: Input State, Input State Query
+    /// and Input Configure.
+    static constexpr unsigned WARNED_COMMANDS =
+        Defs::CMD_INPUT_CONFIGURE - Defs::CMD_INPUT_STATE + 1;
 
     TxInterface *txFlow_; ///< reference to the transmit flow
     RxInterface *rxFlow_; ///< reference to the receive flow
     ModemTrainHwInterface *hwIf_; ///< hardware specific interface
-    /// one bit per input, set once an error for that input has been logged as
-    /// a warning
-    uint32_t warned_[256 / 32] = {};
+    /// one bit per command and input, set once an error for that command and
+    /// input has been logged as a warning
+    uint32_t warned_[WARNED_COMMANDS][256 / 32] = {};
 };
 
 } // namespace traction_modem

@@ -224,6 +224,7 @@ private:
     void on_link_up() override
     {
         hwIf_->on_link_up();
+        input_.reset_warnings();
         velocityStatus_.query();
     }
 

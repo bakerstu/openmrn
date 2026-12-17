@@ -140,6 +140,76 @@ TEST_F(InputTest, StateResponse)
     receive(Defs::RESP_INPUT_STATE, ""s);
 }
 
+TEST_F(InputTest, ErrorWarnings)
+{
+    using namespace std::literals;
+    using ::testing::_;
+
+    // Count the input warnings logged by the receives in fn. Test builds log
+    // WARNING to stderr and compile out VERBOSE.
+    auto warnings = [](std::function<void()> fn)
+    {
+        testing::internal::CaptureStderr();
+        fn();
+        std::string log = testing::internal::GetCapturedStderr();
+        size_t count = 0;
+        for (size_t pos = log.find("[ModemInput]"); pos != std::string::npos;
+             pos = log.find("[ModemInput]", pos + 1))
+        {
+            ++count;
+        }
+        return count;
+    };
+    EXPECT_CALL(mHwIf_, input_error(_, _, _)).Times(::testing::AnyNumber());
+
+    // Repeated errors for the same input and command warn once.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
+    }));
+
+    // A different command on the same input warns again, once.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
+        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
+    }));
+
+    // A different input warns again.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x07"s);
+    }));
+
+    // A success response clears only that input and command.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_STATE, "\x00\x00"s "\xff"s);
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
+        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
+    }));
+
+    // A successful query clears the query warning.
+    EXPECT_CALL(mHwIf_, input_state(255, 1)).Times(1);
+    EXPECT_EQ(2u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
+        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
+        receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\xff"s "\x01"s);
+        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
+    }));
+
+    // reset_warnings() clears everything.
+    input_->reset_warnings();
+    EXPECT_EQ(3u, warnings([this]()
+    {
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
+        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
+        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x07"s);
+    }));
+}
+
 TEST_F(InputTest, ConfigureResponse)
 {
     using namespace std::literals;
