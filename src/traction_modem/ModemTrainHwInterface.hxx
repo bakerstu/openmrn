@@ -137,6 +137,14 @@ public:
     {
     }
 
+    /// Report the state of a decoder input, in response to an input state
+    /// query.
+    /// @param input input number
+    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
+    virtual void input_state(uint8_t input, uint8_t value)
+    {
+    }
+
     /// Handle a memory write request from the decoder to the modem.
     /// @param space address space
     /// @param address address offset within the address space

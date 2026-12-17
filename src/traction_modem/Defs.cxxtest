@@ -105,6 +105,53 @@ TEST(DefsTest, GetOutputStateQueryPayload)
 }
 
 //
+// GetInputStatePayload
+//
+TEST(DefsTest, GetInputStatePayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    result = Defs::get_input_state_payload(1, 0);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x02"s "\x01\x00"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+
+    result = Defs::get_input_state_payload(255, 0x4A);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x02"s "\xff\x4a"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
+// GetInputStateQueryPayload
+//
+TEST(DefsTest, GetInputStateQueryPayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    result = Defs::get_input_state_query_payload(7);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x05"s "\x00\x01"s "\x07"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
+// GetInputConfigurePayload
+//
+TEST(DefsTest, GetInputConfigurePayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    result = Defs::get_input_configure_payload(3, Defs::INPUT_ANALOG);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x06"s "\x00\x02"s "\x03\x01"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
 // GetFnSetPayload
 //
 TEST(DefsTest, GetFnSetPayload)

@@ -93,6 +93,7 @@ set(SRCS
     ${OPENMRNPATH}/src/os/watchdog.c
 
     ${OPENMRNPATH}/src/traction_modem/FunctionStatus.cxx
+    ${OPENMRNPATH}/src/traction_modem/Input.cxx
     ${OPENMRNPATH}/src/traction_modem/Output.cxx
     ${OPENMRNPATH}/src/traction_modem/VelocityStatus.cxx
 

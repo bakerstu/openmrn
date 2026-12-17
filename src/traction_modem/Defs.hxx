@@ -88,6 +88,9 @@ struct Defs
         CMD_OUTPUT_STATE       = 0x0300, ///< command the output state
         CMD_OUTPUT_STATE_QUERY = 0x0301, ///< query the output state
         CMD_OUTPUT_RESTART     = 0x0302, ///< synchronize/restart the output
+        CMD_INPUT_STATE        = 0x0304, ///< report an input state
+        CMD_INPUT_STATE_QUERY  = 0x0305, ///< query an input state
+        CMD_INPUT_CONFIGURE    = 0x0306, ///< configure an input
         CMD_MEM_R              = 0x1000, ///< memory read
         CMD_MEM_W              = 0x1001, ///< memory write
 
@@ -114,6 +117,12 @@ struct Defs
         RESP_WIRELESS_PRESENT   = RESPONSE | CMD_WIRELESS_PRESENT,
         /// Output state query response
         RESP_OUTPUT_STATE_QUERY = RESPONSE | CMD_OUTPUT_STATE_QUERY,
+        /// input state response
+        RESP_INPUT_STATE        = RESPONSE | CMD_INPUT_STATE,
+        /// input state query response
+        RESP_INPUT_STATE_QUERY  = RESPONSE | CMD_INPUT_STATE_QUERY,
+        /// input configure response
+        RESP_INPUT_CONFIGURE    = RESPONSE | CMD_INPUT_CONFIGURE,
         /// memory read response
         RESP_MEM_R              = RESPONSE | CMD_MEM_R,
         /// memory write response
@@ -133,6 +142,22 @@ struct Defs
     {
         MODE_BOOT = 0, ///< the train is running its bootloader
         MODE_APP  = 1, ///< the train is running its application
+    };
+
+    /// Input configure command value field options.
+    enum InputConfig : uint8_t
+    {
+        INPUT_DIGITAL  = 0, ///< digital input (default)
+        INPUT_ANALOG   = 1, ///< analog input
+        OUTPUT_DIGITAL = 2, ///< digital output
+    };
+
+    /// Error codes of the input responses.
+    enum InputError : uint16_t
+    {
+        INPUT_SUCCESS                = 0x0000, ///< success, no error
+        INPUT_UNSUPPORTED            = 0x2001, ///< unsupported input
+        INPUT_UNSUPPORTED_CONFIGURE  = 0x2002, ///< unsupported configuration
     };
 
     enum BaudRates : uint16_t
@@ -190,6 +215,18 @@ struct Defs
     static constexpr unsigned LEN_OUTPUT_STATE_QUERY_RESP = 6;
     /// Length of the data payload of an output restart packet.
     static constexpr unsigned LEN_OUTPUT_RESTART = 2;
+    /// Length of the data payload of an input state packet.
+    static constexpr unsigned LEN_INPUT_STATE = 2;
+    /// Length of the data payload of an input state response packet.
+    static constexpr unsigned LEN_INPUT_STATE_RESP = 2;
+    /// Length of the data payload of an input state query packet.
+    static constexpr unsigned LEN_INPUT_STATE_QUERY = 1;
+    /// Length of the data payload of an input state query response packet.
+    static constexpr unsigned LEN_INPUT_STATE_QUERY_RESP = 4;
+    /// Length of the data payload of an input configure packet.
+    static constexpr unsigned LEN_INPUT_CONFIGURE = 2;
+    /// Length of the data payload of an input configure response packet.
+    static constexpr unsigned LEN_INPUT_CONFIGURE_RESP = 2;
     /// Length of the data payload of a set estop packet.
     static constexpr unsigned LEN_MEM_R = 6;
     /// Base length of the data, add the number of payload bytes.
@@ -381,6 +418,38 @@ struct Defs
         "OutputRestart struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<OutputRestart>::value == true);
 
+    /// Structure of an input response that carries only an error code: input
+    /// state response and input configure response.
+    struct InputErrorResponse
+    {
+        Header header_; ///< packet header
+        uint16_t error_; ///< error code
+        uint8_t end; ///< used for alignment and length validation only
+    };
+    static_assert(
+        offsetof(InputErrorResponse, end) ==
+            (LEN_HEADER + LEN_INPUT_STATE_RESP),
+        "InputErrorResponse struct length or alignment mismatch.");
+    static_assert(LEN_INPUT_STATE_RESP == LEN_INPUT_CONFIGURE_RESP,
+        "InputErrorResponse is shared by both input error responses.");
+    static_assert(std::is_standard_layout<InputErrorResponse>::value == true);
+
+    /// Structure of an input state query response.
+    struct InputStateQueryResponse
+    {
+        Header header_; ///< packet header
+        uint16_t error_; ///< error code
+        uint8_t input_; ///< input number
+        uint8_t value_; ///< 0 = off, non-zero = on, or an analog value
+        uint8_t end; ///< used for alignment and length validation only
+    };
+    static_assert(
+        offsetof(InputStateQueryResponse, end) ==
+            (LEN_HEADER + LEN_INPUT_STATE_QUERY_RESP),
+        "InputStateQueryResponse struct length or alignment mismatch.");
+    static_assert(
+        std::is_standard_layout<InputStateQueryResponse>::value == true);
+
     /// Structure of a write packet.
     struct Write
     {
@@ -473,6 +542,49 @@ struct Defs
         Payload p;
         prepare(&p, CMD_OUTPUT_STATE_QUERY, LEN_OUTPUT_STATE_QUERY);
         append_uint16(&p, output);
+
+        append_crc(&p);
+        return p;
+    }
+
+    /// Computes the payload to report an input state.
+    /// @param input input number
+    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
+    /// @return wire formatted payload
+    static Payload get_input_state_payload(uint8_t input, uint8_t value)
+    {
+        Payload p;
+        prepare(&p, CMD_INPUT_STATE, LEN_INPUT_STATE);
+        append_uint8(&p, input);
+        append_uint8(&p, value);
+
+        append_crc(&p);
+        return p;
+    }
+
+    /// Computes the payload to query an input state.
+    /// @param input input number
+    /// @return wire formatted payload
+    static Payload get_input_state_query_payload(uint8_t input)
+    {
+        Payload p;
+        prepare(&p, CMD_INPUT_STATE_QUERY, LEN_INPUT_STATE_QUERY);
+        append_uint8(&p, input);
+
+        append_crc(&p);
+        return p;
+    }
+
+    /// Computes the payload to configure an input.
+    /// @param input input number
+    /// @param config configuration, see InputConfig
+    /// @return wire formatted payload
+    static Payload get_input_configure_payload(uint8_t input, uint8_t config)
+    {
+        Payload p;
+        prepare(&p, CMD_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE);
+        append_uint8(&p, input);
+        append_uint8(&p, config);
 
         append_crc(&p);
         return p;

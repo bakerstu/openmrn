@@ -1,0 +1,120 @@
+#include "utils/test_main.hxx"
+
+#include "traction_modem/modem_test_helper.hxx"
+
+#include "traction_modem/Input.hxx"
+
+namespace traction_modem
+{
+
+/// Test object for inputs.
+class InputTest : public ::testing::Test
+{
+protected:
+    /// Constructor.
+    InputTest()
+    {
+        using ::testing::_;
+        EXPECT_CALL(mRxFlow_, register_handler(_, Defs::RESP_INPUT_STATE, _))
+            .Times(1);
+        EXPECT_CALL(mRxFlow_,
+            register_handler(_, Defs::RESP_INPUT_STATE_QUERY, _)).Times(1);
+        EXPECT_CALL(mRxFlow_,
+            register_handler(_, Defs::RESP_INPUT_CONFIGURE, _)).Times(1);
+        input_ = new Input(&mTxFlow_, &mRxFlow_, &mHwIf_);
+        testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
+    }
+
+    /// Destructor.
+    ~InputTest()
+    {
+        testing::Mock::VerifyAndClearExpectations(&mRxFlow_);
+        using ::testing::_;
+        EXPECT_CALL(mRxFlow_, unregister_handler_all(_)).Times(1);
+        delete input_;
+    }
+
+    /// Inject a received message.
+    /// @param cmd command
+    /// @param data data payload, without the header and CRC
+    void receive(Defs::Command cmd, const Defs::Payload &data)
+    {
+        auto *b = mRxFlow_.dispatcher_.alloc();
+        Defs::prepare(&b->data()->payload, cmd, data.size());
+        b->data()->payload.append(data);
+        Defs::append_crc(&b->data()->payload);
+        mRxFlow_.dispatcher_.send(b);
+        wait_for_main_executor();
+    }
+
+    ::testing::StrictMock<MyMockRxFlow> mRxFlow_; ///< mock receive flow
+    ::testing::StrictMock<MockTxFlow> mTxFlow_; ///< mock transmit flow
+    ::testing::StrictMock<MockTrainHwInterface> mHwIf_; ///< mock train hardware
+    Input *input_; ///< input instance
+};
+
+TEST_F(InputTest, Create)
+{
+}
+
+TEST_F(InputTest, State)
+{
+    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_payload(255, 74)))
+        .Times(1);
+    input_->state(255, 74);
+}
+
+TEST_F(InputTest, Query)
+{
+    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_payload(7)))
+        .Times(1);
+    input_->query(7);
+}
+
+TEST_F(InputTest, Configure)
+{
+    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_payload(
+                              3, Defs::OUTPUT_DIGITAL)))
+        .Times(1);
+    input_->configure(3, Defs::OUTPUT_DIGITAL);
+}
+
+TEST_F(InputTest, StateQueryResponse)
+{
+    using namespace std::literals;
+    using ::testing::_;
+
+    // No error, input 7, value 0
+    EXPECT_CALL(mHwIf_, input_state(7, 0)).Times(1);
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\x07"s "\x00"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // No error, input 255, value 200
+    EXPECT_CALL(mHwIf_, input_state(255, 200)).Times(1);
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\xff"s "\xc8"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Unsupported input, not reported.
+    EXPECT_CALL(mHwIf_, input_state(_, _)).Times(0);
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\x07"s "\x01"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Too short, not reported.
+    EXPECT_CALL(mHwIf_, input_state(_, _)).Times(0);
+    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\x07"s);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+}
+
+TEST_F(InputTest, ErrorResponses)
+{
+    using namespace std::literals;
+
+    // These only log; the strict mocks verify that nothing else happens.
+    receive(Defs::RESP_INPUT_STATE, "\x00\x00"s);
+    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s);
+    receive(Defs::RESP_INPUT_STATE, ""s);
+    receive(Defs::RESP_INPUT_CONFIGURE, "\x00\x00"s);
+    receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s);
+}
+
+} // namespace traction_modem

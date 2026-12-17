@@ -1,0 +1,143 @@
+/** @copyright
+ * Copyright (c) 2026, Stuart Baker
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are  permitted provided that the following conditions are met:
+ *
+ *  - Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ *  - Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ * POSSIBILITY OF SUCH DAMAGE.
+ *
+ * @file Input.cxx
+ *
+ * Logic for reporting, querying and configuring inputs.
+ *
+ * @author Stuart Baker
+ * @date 16 December 2026
+ */
+
+#include "traction_modem/Input.hxx"
+
+#include "traction_modem/ModemTrainHwInterface.hxx"
+#include "traction_modem/RxFlow.hxx"
+#include "traction_modem/TxFlow.hxx"
+
+namespace traction_modem
+{
+
+//
+// Input::Input()
+//
+Input::Input(TxInterface *tx_flow, RxInterface *rx_flow,
+    ModemTrainHwInterface *hw_interface)
+    : txFlow_(tx_flow)
+    , rxFlow_(rx_flow)
+    , hwIf_(hw_interface)
+{
+    rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE);
+    rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE_QUERY);
+    rxFlow_->register_handler(this, Defs::RESP_INPUT_CONFIGURE);
+}
+
+//
+// Input::~Input()
+//
+Input::~Input()
+{
+    rxFlow_->unregister_handler_all(this);
+}
+
+//
+// Input::state()
+//
+void Input::state(uint8_t input, uint8_t value)
+{
+    txFlow_->send_packet(Defs::get_input_state_payload(input, value));
+}
+
+//
+// Input::query()
+//
+void Input::query(uint8_t input)
+{
+    txFlow_->send_packet(Defs::get_input_state_query_payload(input));
+}
+
+//
+// Input::configure()
+//
+void Input::configure(uint8_t input, uint8_t config)
+{
+    txFlow_->send_packet(Defs::get_input_configure_payload(input, config));
+}
+
+//
+// Input::send()
+//
+void Input::send(Buffer<Message> *buf, unsigned prio)
+{
+    auto b = get_buffer_deleter(buf);
+    const Defs::Payload &p = b->data()->payload;
+    switch (b->data()->command())
+    {
+        case Defs::RESP_INPUT_STATE:
+        case Defs::RESP_INPUT_CONFIGURE:
+        {
+            if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_STATE_RESP)
+            {
+                LOG(WARNING, "[ModemInput] Short response 0x%04x.",
+                    b->data()->command());
+                break;
+            }
+            const Defs::InputErrorResponse *ier =
+                (const Defs::InputErrorResponse *)p.data();
+            uint16_t error = be16toh(ier->error_);
+            if (error != Defs::INPUT_SUCCESS)
+            {
+                LOG(WARNING, "[ModemInput] Response 0x%04x error 0x%04x.",
+                    b->data()->command(), error);
+            }
+            break;
+        }
+        case Defs::RESP_INPUT_STATE_QUERY:
+        {
+            if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_STATE_QUERY_RESP)
+            {
+                LOG(WARNING, "[ModemInput] Short input state query response.");
+                break;
+            }
+            const Defs::InputStateQueryResponse *isqr =
+                (const Defs::InputStateQueryResponse *)p.data();
+            uint16_t error = be16toh(isqr->error_);
+            if (error == Defs::INPUT_SUCCESS)
+            {
+                hwIf_->input_state(isqr->input_, isqr->value_);
+            }
+            else
+            {
+                LOG(WARNING,
+                    "[ModemInput] Input %u state query error 0x%04x.",
+                    isqr->input_, error);
+            }
+            break;
+        }
+    }
+}
+
+} // namespace traction_modem
