@@ -53,6 +53,8 @@ Input::Input(TxInterface *tx_flow, RxInterface *rx_flow,
     rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE);
     rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE_QUERY);
     rxFlow_->register_handler(this, Defs::RESP_INPUT_CONFIGURE);
+    rxFlow_->register_handler(this, Defs::CMD_INPUT_STATE_QUERY);
+    rxFlow_->register_handler(this, Defs::CMD_INPUT_CONFIGURE);
 }
 
 //
@@ -96,6 +98,39 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
     const Defs::Payload &p = b->data()->payload;
     switch (b->data()->command())
     {
+        case Defs::CMD_INPUT_STATE_QUERY:
+        {
+            if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_STATE_QUERY)
+            {
+                LOG(WARNING, "[ModemInput] Short input state query.");
+                break;
+            }
+            const Defs::InputStateQuery *isq =
+                (const Defs::InputStateQuery *)p.data();
+            uint8_t value = 0;
+            Defs::InputError error = hwIf_->input_query(isq->input_, &value);
+            if (error != Defs::INPUT_SUCCESS)
+            {
+                value = 0;
+            }
+            txFlow_->send_packet(Defs::get_input_state_query_resp_payload(
+                error, isq->input_, value));
+            break;
+        }
+        case Defs::CMD_INPUT_CONFIGURE:
+        {
+            if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_CONFIGURE)
+            {
+                LOG(WARNING, "[ModemInput] Short input configure.");
+                break;
+            }
+            const Defs::InputConfigure *ic =
+                (const Defs::InputConfigure *)p.data();
+            Defs::InputError error =
+                hwIf_->input_configure(ic->input_, ic->config_);
+            txFlow_->send_packet(Defs::get_input_configure_resp_payload(error));
+            break;
+        }
         case Defs::RESP_INPUT_STATE:
         case Defs::RESP_INPUT_CONFIGURE:
         {

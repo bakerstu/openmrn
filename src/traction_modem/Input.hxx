@@ -45,8 +45,9 @@ class ModemTrainHwInterface;
 class TxInterface;
 class RxInterface;
 
-/// Object for sending input messages to the decoder and handling the
-/// responses.
+/// Object for input messages in both directions. Sends input commands to the
+/// decoder and handles the responses. Also answers input state query and input
+/// configure commands from the decoder, using ModemTrainHwInterface.
 class Input : public PacketFlowInterface
 {
 public:
@@ -76,7 +77,7 @@ public:
     void configure(uint8_t input, uint8_t config);
 
 private:
-    /// Receive handler for input response messages.
+    /// Receive handler for input commands and responses.
     /// @param buf incoming message
     /// @param prio message priority
     void send(Buffer<Message> *buf, unsigned prio) override;

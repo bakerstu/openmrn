@@ -418,6 +418,31 @@ struct Defs
         "OutputRestart struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<OutputRestart>::value == true);
 
+    /// Structure of an input state query command.
+    struct InputStateQuery
+    {
+        Header header_; ///< packet header
+        uint8_t input_; ///< input number
+        uint8_t end; ///< used for alignment and length validation only
+    };
+    static_assert(
+        offsetof(InputStateQuery, end) == (LEN_HEADER + LEN_INPUT_STATE_QUERY),
+        "InputStateQuery struct length or alignment mismatch.");
+    static_assert(std::is_standard_layout<InputStateQuery>::value == true);
+
+    /// Structure of an input configure command.
+    struct InputConfigure
+    {
+        Header header_; ///< packet header
+        uint8_t input_; ///< input number
+        uint8_t config_; ///< configuration, see InputConfig
+        uint8_t end; ///< used for alignment and length validation only
+    };
+    static_assert(
+        offsetof(InputConfigure, end) == (LEN_HEADER + LEN_INPUT_CONFIGURE),
+        "InputConfigure struct length or alignment mismatch.");
+    static_assert(std::is_standard_layout<InputConfigure>::value == true);
+
     /// Structure of an input response that carries only an error code: input
     /// state response and input configure response.
     struct InputErrorResponse
@@ -585,6 +610,37 @@ struct Defs
         prepare(&p, CMD_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE);
         append_uint8(&p, input);
         append_uint8(&p, config);
+
+        append_crc(&p);
+        return p;
+    }
+
+    /// Computes the payload of an input state query response.
+    /// @param error error code, see InputError
+    /// @param input input number
+    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
+    /// @return wire formatted payload
+    static Payload get_input_state_query_resp_payload(
+        uint16_t error, uint8_t input, uint8_t value)
+    {
+        Payload p;
+        prepare(&p, RESP_INPUT_STATE_QUERY, LEN_INPUT_STATE_QUERY_RESP);
+        append_uint16(&p, error);
+        append_uint8(&p, input);
+        append_uint8(&p, value);
+
+        append_crc(&p);
+        return p;
+    }
+
+    /// Computes the payload of an input configure response.
+    /// @param error error code, see InputError
+    /// @return wire formatted payload
+    static Payload get_input_configure_resp_payload(uint16_t error)
+    {
+        Payload p;
+        prepare(&p, RESP_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE_RESP);
+        append_uint16(&p, error);
 
         append_crc(&p);
         return p;

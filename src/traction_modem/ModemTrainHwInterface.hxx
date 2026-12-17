@@ -145,6 +145,25 @@ public:
     {
     }
 
+    /// Handle an input state query from the decoder to the modem.
+    /// @param input input number
+    /// @param value location to store the input value: 0 = off, non-zero =
+    ///        on, or an analog value (0 to 255); only valid on success
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder
+    virtual Defs::InputError input_query(uint8_t input, uint8_t *value)
+    {
+        return Defs::INPUT_UNSUPPORTED;
+    }
+
+    /// Handle an input configure request from the decoder to the modem.
+    /// @param input input number
+    /// @param config configuration, see Defs::InputConfig
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder
+    virtual Defs::InputError input_configure(uint8_t input, uint8_t config)
+    {
+        return Defs::INPUT_UNSUPPORTED;
+    }
+
     /// Handle a memory write request from the decoder to the modem.
     /// @param space address space
     /// @param address address offset within the address space

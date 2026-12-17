@@ -54,6 +54,8 @@ public:
     MOCK_METHOD2(output_state, void(uint16_t, uint16_t));
     MOCK_METHOD1(output_restart, void(uint16_t));
     MOCK_METHOD2(input_state, void(uint8_t, uint8_t));
+    MOCK_METHOD2(input_query, Defs::InputError(uint8_t, uint8_t *));
+    MOCK_METHOD2(input_configure, Defs::InputError(uint8_t, uint8_t));
     MOCK_METHOD4(memory_write, MemoryWriteError(
         uint8_t, uint32_t, Defs::Payload, size_t *));
     MOCK_METHOD4(memory_read, MemoryReadError(
