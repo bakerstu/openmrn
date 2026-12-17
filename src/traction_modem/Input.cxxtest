@@ -1,5 +1,7 @@
 #include "utils/test_main.hxx"
 
+#include <sstream>
+
 #include "traction_modem/modem_test_helper.hxx"
 
 #include "traction_modem/Input.hxx"
@@ -145,18 +147,23 @@ TEST_F(InputTest, ErrorWarnings)
     using namespace std::literals;
     using ::testing::_;
 
-    // Count the input warnings logged by the receives in fn. Test builds log
-    // WARNING to stderr and compile out VERBOSE.
+    // Count the input error warnings logged by the receives in fn. The log
+    // output does not carry the level, so tell the warnings apart from the
+    // VERBOSE repeats by text: only the repeats end in ", repeated.". This
+    // keeps the count right whether or not LOGLEVEL compiles VERBOSE in.
     auto warnings = [](std::function<void()> fn)
     {
         testing::internal::CaptureStderr();
         fn();
-        std::string log = testing::internal::GetCapturedStderr();
+        std::istringstream log(testing::internal::GetCapturedStderr());
         size_t count = 0;
-        for (size_t pos = log.find("[ModemInput]"); pos != std::string::npos;
-             pos = log.find("[ModemInput]", pos + 1))
+        for (std::string line; std::getline(log, line);)
         {
-            ++count;
+            if (line.find("[ModemInput] Input ") == 0 &&
+                line.find(", repeated.") == std::string::npos)
+            {
+                ++count;
+            }
         }
         return count;
     };

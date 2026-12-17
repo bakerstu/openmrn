@@ -189,7 +189,8 @@ void Input::error(uint16_t command, uint8_t input, uint16_t err)
     uint32_t mask = UINT32_C(1) << (input % 32);
     if (word & mask)
     {
-        LOG(VERBOSE, "[ModemInput] Input %u command 0x%04x error 0x%04x.",
+        LOG(VERBOSE,
+            "[ModemInput] Input %u command 0x%04x error 0x%04x, repeated.",
             input, command, err);
     }
     else
