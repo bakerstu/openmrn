@@ -105,6 +105,95 @@ TEST(DefsTest, GetOutputStateQueryPayload)
 }
 
 //
+// GetInputStatePayload
+//
+TEST(DefsTest, GetInputStatePayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    Defs::InputValue value;
+
+    value.value = 0;
+    result = Defs::get_input_state_payload(1, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x04"s
+               "\x00\x01\x00\x00"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+
+    // A signed analog value is sent in two's complement.
+    value.svalue = -2;
+    result = Defs::get_input_state_payload(0x1234, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x04"s
+               "\x12\x34\xff\xfe"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
+// GetInputStateQueryRespPayload
+//
+TEST(DefsTest, GetInputStateQueryRespPayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    Defs::InputValue value;
+
+    value.value = 0xABCD;
+    result = Defs::get_input_state_query_resp_payload(
+        Defs::INPUT_SUCCESS, 0x1234, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
+               "\x00\x00\x12\x34\xab\xcd"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+
+    value.svalue = -32768;
+    result = Defs::get_input_state_query_resp_payload(
+        Defs::INPUT_SUCCESS, 0x1234, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
+               "\x00\x00\x12\x34\x80\x00"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+
+    value.value = 0;
+    result = Defs::get_input_state_query_resp_payload(
+        Defs::INPUT_QUERY_BUSY, 7, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
+               "\x20\x20\x00\x07\x00\x00"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
+// GetInputConfigureRespPayload
+//
+TEST(DefsTest, GetInputConfigureRespPayload)
+{
+    Defs::Payload result;
+    Defs::Payload expected;
+
+    result = Defs::get_input_configure_resp_payload(
+        Defs::INPUT_UNSUPPORTED_CONFIGURE, 0x0203);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x06"s "\x00\x04"s
+               "\x10\x41\x02\x03"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+}
+
+//
+// InputErrorCodes
+//
+TEST(DefsTest, InputErrorCodes)
+{
+    // Values from the WOWWiFi protocol definition.
+    EXPECT_EQ(0x0000, Defs::INPUT_SUCCESS);
+    EXPECT_EQ(0x1081, Defs::INPUT_UNSUPPORTED);
+    EXPECT_EQ(0x1041, Defs::INPUT_UNSUPPORTED_CONFIGURE);
+    EXPECT_EQ(0x2020, Defs::INPUT_QUERY_BUSY);
+}
+
+//
 // GetFnSetPayload
 //
 TEST(DefsTest, GetFnSetPayload)

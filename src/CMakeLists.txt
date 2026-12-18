@@ -103,6 +103,7 @@ set(SOURCES
     ${OPENMRNPATH}/src/os/watchdog.c
 
     ${OPENMRNPATH}/src/traction_modem/FunctionStatus.cxx
+    ${OPENMRNPATH}/src/traction_modem/Input.cxx
     ${OPENMRNPATH}/src/traction_modem/Output.cxx
     ${OPENMRNPATH}/src/traction_modem/VelocityStatus.cxx
 
@@ -267,6 +268,7 @@ set(TESTS ${TESTS}
     ${OPENMRNPATH}/src/os/OS.cxxtest
 
     ${OPENMRNPATH}/src/traction_modem/Defs.cxxtest
+    ${OPENMRNPATH}/src/traction_modem/Input.cxxtest
     ${OPENMRNPATH}/src/traction_modem/Link.cxxtest
     ${OPENMRNPATH}/src/traction_modem/MemorySpace.cxxtest
     ${OPENMRNPATH}/src/traction_modem/ModemTrain.cxxtest

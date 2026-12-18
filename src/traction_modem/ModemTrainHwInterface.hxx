@@ -137,6 +137,39 @@ public:
     {
     }
 
+    // Inputs are all on the modem; input numbers are modem input numbers.
+
+    /// Report an error response from the decoder to a modem input state
+    /// report (Input::report_state()).
+    /// @param input modem input number, from the response
+    /// @param error error code, see Defs::InputError
+    virtual void input_state_error(uint16_t input, uint16_t error)
+    {
+    }
+
+    /// Answer an input state query from the decoder for a modem input.
+    /// @param input modem input number
+    /// @param value location to store the input value; only valid on
+    ///        success
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder,
+    ///         such as Defs::INPUT_UNSUPPORTED or Defs::INPUT_QUERY_BUSY
+    virtual Defs::InputError input_query(
+        uint16_t input, Defs::InputValue *value)
+    {
+        return Defs::INPUT_UNSUPPORTED;
+    }
+
+    /// Handle an input configure request from the decoder for a modem input.
+    /// @param input modem input number
+    /// @param config configuration, see Defs::InputConfig
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder,
+    ///         such as Defs::INPUT_UNSUPPORTED or
+    ///         Defs::INPUT_UNSUPPORTED_CONFIGURE
+    virtual Defs::InputError input_configure(uint16_t input, uint8_t config)
+    {
+        return Defs::INPUT_UNSUPPORTED;
+    }
+
     /// Handle a memory write request from the decoder to the modem.
     /// @param space address space
     /// @param address address offset within the address space

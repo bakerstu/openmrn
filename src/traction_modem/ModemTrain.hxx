@@ -40,6 +40,7 @@
 #include "traction_modem/MemorySpace.hxx"
 #include "traction_modem/MemorySpaceServer.hxx"
 #include "traction_modem/FunctionStatus.hxx"
+#include "traction_modem/Input.hxx"
 #include "traction_modem/VelocityStatus.hxx"
 #include "traction_modem/ModemTrainHwInterface.hxx"
 #include "traction_modem/Output.hxx"
@@ -72,6 +73,7 @@ public:
         , velocityStatus_(tx_flow, rx_flow, hw_interface)
         , functionStatus_(tx_flow, rx_flow, hw_interface)
         , output_(tx_flow, rx_flow, hw_interface)
+        , input_(tx_flow, rx_flow, hw_interface)
         , memorySpaceServer_(tx_flow, rx_flow, hw_interface)
         , isActive_(false)
     {
@@ -141,6 +143,13 @@ public:
     FunctionStatus *get_function_status()
     {
         return &functionStatus_;
+    }
+
+    /// Get a reference to the input handler.
+    /// @return input handler reference
+    Input *get_input()
+    {
+        return &input_;
     }
 
     // ====== Train interface =======
@@ -215,6 +224,7 @@ private:
     void on_link_up() override
     {
         hwIf_->on_link_up();
+        input_.reset_warnings();
         velocityStatus_.query();
     }
 
@@ -244,6 +254,8 @@ private:
     FunctionStatus functionStatus_;
     /// Output handler.
     Output output_;
+    /// Input handler.
+    Input input_;
     // Memory space handler for the modem.
     MemorySpaceServer memorySpaceServer_;
     /// True if the last set was estop, false if it was a speed.
