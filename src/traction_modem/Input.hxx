@@ -69,9 +69,8 @@ public:
 
     /// Report the state of a modem input to the decoder.
     /// @param input modem input number
-    /// @param value 0 = off, non-zero = on, or an analog value: uint16_t, or
-    ///        int16_t cast to uint16_t for a signed analog input
-    void report_state(uint16_t input, uint16_t value);
+    /// @param value input value
+    void report_state(uint16_t input, Defs::InputValue value);
 
     /// Forget which inputs have logged an error as a warning, so the next
     /// error for each input is a warning again. Called on link up, since the

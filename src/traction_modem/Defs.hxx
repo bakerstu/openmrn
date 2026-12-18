@@ -161,9 +161,9 @@ struct Defs
     /// output.
     enum InputConfig : uint8_t
     {
-        INPUT_DIGITAL         = 0, ///< digital input (default)
-        INPUT_ANALOG_SIGNED   = 1, ///< analog input, int16_t value
-        INPUT_ANALOG_UNSIGNED = 2, ///< analog input, uint16_t value
+        INPUT_DIGITAL         = 0, ///< digital input (default), value
+        INPUT_ANALOG_SIGNED   = 1, ///< analog input, svalue
+        INPUT_ANALOG_UNSIGNED = 2, ///< analog input, value
         OUTPUT_DIGITAL        = 3, ///< digital output
     };
 
@@ -179,6 +179,17 @@ struct Defs
         INPUT_UNSUPPORTED_CONFIGURE = openlcb::Defs::ERROR_UNIMPLEMENTED | 1,
         /// busy, the input state query cannot be answered now; try again later
         INPUT_QUERY_BUSY = openlcb::Defs::ERROR_TEMPORARY | 0x20,
+    };
+
+    /// Value of an input. Which member holds the value depends on how the
+    /// input is configured, see InputConfig. Both are sent on the wire as
+    /// the same 16 bits, so the signed value is in two's complement.
+    union InputValue
+    {
+        /// INPUT_DIGITAL (0 = off, non-zero = on) or INPUT_ANALOG_UNSIGNED
+        uint16_t value;
+        /// INPUT_ANALOG_SIGNED
+        int16_t svalue;
     };
 
     enum BaudRates : uint16_t
@@ -577,15 +588,14 @@ struct Defs
 
     /// Computes the payload to report an input state.
     /// @param input input number
-    /// @param value 0 = off, non-zero = on, or an analog value: uint16_t, or
-    ///        int16_t cast to uint16_t for a signed analog input
+    /// @param value input value
     /// @return wire formatted payload
-    static Payload get_input_state_payload(uint16_t input, uint16_t value)
+    static Payload get_input_state_payload(uint16_t input, InputValue value)
     {
         Payload p;
         prepare(&p, CMD_INPUT_STATE, LEN_INPUT_STATE);
         append_uint16(&p, input);
-        append_uint16(&p, value);
+        append_uint16(&p, value.value);
 
         append_crc(&p);
         return p;
@@ -594,17 +604,16 @@ struct Defs
     /// Computes the payload of an input state query response.
     /// @param error error code, see InputError
     /// @param input input number
-    /// @param value 0 = off, non-zero = on, or an analog value: uint16_t, or
-    ///        int16_t cast to uint16_t for a signed analog input
+    /// @param value input value
     /// @return wire formatted payload
     static Payload get_input_state_query_resp_payload(
-        uint16_t error, uint16_t input, uint16_t value)
+        uint16_t error, uint16_t input, InputValue value)
     {
         Payload p;
         prepare(&p, RESP_INPUT_STATE_QUERY, LEN_INPUT_STATE_QUERY_RESP);
         append_uint16(&p, error);
         append_uint16(&p, input);
-        append_uint16(&p, value);
+        append_uint16(&p, value.value);
 
         append_crc(&p);
         return p;

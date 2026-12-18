@@ -149,12 +149,12 @@ public:
 
     /// Answer an input state query from the decoder for a modem input.
     /// @param input modem input number
-    /// @param value location to store the input value: 0 = off, non-zero =
-    ///        on, or an analog value: uint16_t, or int16_t cast to uint16_t
-    ///        for a signed analog input; only valid on success
+    /// @param value location to store the input value; only valid on
+    ///        success
     /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder,
     ///         such as Defs::INPUT_UNSUPPORTED or Defs::INPUT_QUERY_BUSY
-    virtual Defs::InputError input_query(uint16_t input, uint16_t *value)
+    virtual Defs::InputError input_query(
+        uint16_t input, Defs::InputValue *value)
     {
         return Defs::INPUT_UNSUPPORTED;
     }

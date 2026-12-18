@@ -67,7 +67,7 @@ Input::~Input()
 //
 // Input::report_state()
 //
-void Input::report_state(uint16_t input, uint16_t value)
+void Input::report_state(uint16_t input, Defs::InputValue value)
 {
     txFlow_->send_packet(Defs::get_input_state_payload(input, value));
 }
@@ -91,11 +91,11 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
             const Defs::InputStateQuery *isq =
                 (const Defs::InputStateQuery *)p.data();
             uint16_t input = be16toh(isq->input_);
-            uint16_t value = 0;
+            Defs::InputValue value = {0};
             Defs::InputError err = hwIf_->input_query(input, &value);
             if (err != Defs::INPUT_SUCCESS)
             {
-                value = 0;
+                value.value = 0;
             }
             txFlow_->send_packet(
                 Defs::get_input_state_query_resp_payload(err, input, value));

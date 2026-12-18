@@ -95,9 +95,19 @@ TEST_F(InputTest, Create)
 
 TEST_F(InputTest, ReportState)
 {
+    Defs::InputValue value;
+
+    value.value = 74;
     EXPECT_CALL(mTxFlow_,
-        send_packet(Defs::get_input_state_payload(0x1234, 74))).Times(1);
-    input_->report_state(0x1234, 74);
+        send_packet(Defs::get_input_state_payload(0x1234, value))).Times(1);
+    input_->report_state(0x1234, value);
+    testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
+
+    // Signed analog value.
+    value.svalue = -2;
+    EXPECT_CALL(mTxFlow_,
+        send_packet(Defs::get_input_state_payload(0x1234, value))).Times(1);
+    input_->report_state(0x1234, value);
 }
 
 TEST_F(InputTest, StateResponse)
@@ -192,9 +202,11 @@ TEST_F(InputTest, StateQueryCommand)
     // Supported input, value reported.
     EXPECT_CALL(mHwIf_, input_query(0x1234, _))
         .WillOnce(
-            DoAll(SetArgPointee<1>(0xABCD), Return(Defs::INPUT_SUCCESS)));
-    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_resp_payload(
-                              Defs::INPUT_SUCCESS, 0x1234, 0xABCD)))
+            DoAll(SetArgPointee<1>(Defs::InputValue{0xABCD}),
+                Return(Defs::INPUT_SUCCESS)));
+    EXPECT_CALL(mTxFlow_,
+        send_packet(Defs::get_input_state_query_resp_payload(
+            Defs::INPUT_SUCCESS, 0x1234, Defs::InputValue{0xABCD})))
         .Times(1);
     receive(Defs::CMD_INPUT_STATE_QUERY, "\x12\x34"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
@@ -203,9 +215,10 @@ TEST_F(InputTest, StateQueryCommand)
     // Busy, error reported with a zero value.
     EXPECT_CALL(mHwIf_, input_query(7, _))
         .WillOnce(
-            DoAll(SetArgPointee<1>(99), Return(Defs::INPUT_QUERY_BUSY)));
+            DoAll(SetArgPointee<1>(Defs::InputValue{99}),
+                Return(Defs::INPUT_QUERY_BUSY)));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_resp_payload(
-                              Defs::INPUT_QUERY_BUSY, 7, 0)))
+                              Defs::INPUT_QUERY_BUSY, 7, Defs::InputValue{0})))
         .Times(1);
     receive(Defs::CMD_INPUT_STATE_QUERY, "\x00\x07"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);

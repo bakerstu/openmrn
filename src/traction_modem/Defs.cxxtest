@@ -112,14 +112,18 @@ TEST(DefsTest, GetInputStatePayload)
     Defs::Payload result;
     Defs::Payload expected;
 
-    result = Defs::get_input_state_payload(1, 0);
+    Defs::InputValue value;
+
+    value.value = 0;
+    result = Defs::get_input_state_payload(1, value);
     expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x04"s
                "\x00\x01\x00\x00"s;
     append_expected_crc(&expected);
     EXPECT_EQ(expected, result);
 
-    // Signed analog value -2 is sent as its uint16_t bit pattern.
-    result = Defs::get_input_state_payload(0x1234, (uint16_t)(int16_t)-2);
+    // A signed analog value is sent in two's complement.
+    value.svalue = -2;
+    result = Defs::get_input_state_payload(0x1234, value);
     expected = "\x41\xd2\xc3\x7a"s "\x03\x04"s "\x00\x04"s
                "\x12\x34\xff\xfe"s;
     append_expected_crc(&expected);
@@ -134,15 +138,27 @@ TEST(DefsTest, GetInputStateQueryRespPayload)
     Defs::Payload result;
     Defs::Payload expected;
 
+    Defs::InputValue value;
+
+    value.value = 0xABCD;
     result = Defs::get_input_state_query_resp_payload(
-        Defs::INPUT_SUCCESS, 0x1234, 0xABCD);
+        Defs::INPUT_SUCCESS, 0x1234, value);
     expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
                "\x00\x00\x12\x34\xab\xcd"s;
     append_expected_crc(&expected);
     EXPECT_EQ(expected, result);
 
+    value.svalue = -32768;
     result = Defs::get_input_state_query_resp_payload(
-        Defs::INPUT_QUERY_BUSY, 7, 0);
+        Defs::INPUT_SUCCESS, 0x1234, value);
+    expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
+               "\x00\x00\x12\x34\x80\x00"s;
+    append_expected_crc(&expected);
+    EXPECT_EQ(expected, result);
+
+    value.value = 0;
+    result = Defs::get_input_state_query_resp_payload(
+        Defs::INPUT_QUERY_BUSY, 7, value);
     expected = "\x41\xd2\xc3\x7a"s "\x83\x05"s "\x00\x06"s
                "\x20\x20\x00\x07\x00\x00"s;
     append_expected_crc(&expected);
