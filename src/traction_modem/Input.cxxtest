@@ -20,10 +20,6 @@ protected:
         EXPECT_CALL(mRxFlow_, register_handler(_, Defs::RESP_INPUT_STATE, _))
             .Times(1);
         EXPECT_CALL(mRxFlow_,
-            register_handler(_, Defs::RESP_INPUT_STATE_QUERY, _)).Times(1);
-        EXPECT_CALL(mRxFlow_,
-            register_handler(_, Defs::RESP_INPUT_CONFIGURE, _)).Times(1);
-        EXPECT_CALL(mRxFlow_,
             register_handler(_, Defs::CMD_INPUT_STATE_QUERY, _)).Times(1);
         EXPECT_CALL(mRxFlow_,
             register_handler(_, Defs::CMD_INPUT_CONFIGURE, _)).Times(1);
@@ -53,105 +49,24 @@ protected:
         wait_for_main_executor();
     }
 
-    ::testing::StrictMock<MyMockRxFlow> mRxFlow_; ///< mock receive flow
-    ::testing::StrictMock<MockTxFlow> mTxFlow_; ///< mock transmit flow
-    ::testing::StrictMock<MockTrainHwInterface> mHwIf_; ///< mock train hardware
-    Input *input_; ///< input instance
-};
+    /// Inject an input state response.
+    /// @param error error code
+    /// @param input input number
+    void state_response(uint16_t error, uint16_t input)
+    {
+        Defs::Payload data;
+        Defs::append_uint16(&data, error);
+        Defs::append_uint16(&data, input);
+        receive(Defs::RESP_INPUT_STATE, data);
+    }
 
-TEST_F(InputTest, Create)
-{
-}
-
-TEST_F(InputTest, State)
-{
-    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_payload(255, 74)))
-        .Times(1);
-    input_->state(255, 74);
-}
-
-TEST_F(InputTest, Query)
-{
-    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_payload(7)))
-        .Times(1);
-    input_->query(7);
-}
-
-TEST_F(InputTest, Configure)
-{
-    EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_payload(
-                              3, Defs::OUTPUT_DIGITAL)))
-        .Times(1);
-    input_->configure(3, Defs::OUTPUT_DIGITAL);
-}
-
-TEST_F(InputTest, StateQueryResponse)
-{
-    using namespace std::literals;
-    using ::testing::_;
-
-    // No error, input 7, value 0
-    EXPECT_CALL(mHwIf_, input_state(7, 0)).Times(1);
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\x07"s "\x00"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
-
-    // No error, input 255, value 200
-    EXPECT_CALL(mHwIf_, input_state(255, 200)).Times(1);
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\xff"s "\xc8"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
-
-    // Unsupported input, reported as an error with the input from the
-    // response.
-    EXPECT_CALL(mHwIf_, input_error(
-                            Defs::CMD_INPUT_STATE_QUERY, 7, 0x2001)).Times(1);
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\x07"s "\x01"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
-
-    // Too short, dropped. The non-zero first byte would be read as an error
-    // if the length were not checked, and the strict mock would catch the
-    // unexpected input_error() call.
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\x07"s);
-    receive(Defs::RESP_INPUT_STATE_QUERY, "\xff"s);
-}
-
-TEST_F(InputTest, StateResponse)
-{
-    using namespace std::literals;
-
-    // Success, not reported. Any input_error() call fails the strict mock.
-    receive(Defs::RESP_INPUT_STATE, "\x00\x00"s "\xff"s);
-
-    // Error, reported with the input from the response.
-    EXPECT_CALL(mHwIf_, input_error(Defs::CMD_INPUT_STATE, 255, 0x2001))
-        .Times(1);
-    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
-
-    // Repeated errors are still all reported; only the logging is reduced.
-    EXPECT_CALL(mHwIf_, input_error(Defs::CMD_INPUT_STATE, 9, 0x2001))
-        .Times(2);
-    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x09"s);
-    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x09"s);
-    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
-
-    // Too short, dropped. The non-zero error would be reported if the length
-    // were not checked, and the strict mock would catch the input_error()
-    // call.
-    receive(Defs::RESP_INPUT_STATE, "\x20\x01"s);
-    receive(Defs::RESP_INPUT_STATE, "\x20"s);
-    receive(Defs::RESP_INPUT_STATE, ""s);
-}
-
-TEST_F(InputTest, ErrorWarnings)
-{
-    using namespace std::literals;
-    using ::testing::_;
-
-    // Count the input error warnings logged by the receives in fn. The log
-    // output does not carry the level, so tell the warnings apart from the
-    // VERBOSE repeats by text: only the repeats end in ", repeated.". This
-    // keeps the count right whether or not LOGLEVEL compiles VERBOSE in.
-    auto warnings = [](std::function<void()> fn)
+    /// Count the input state error warnings logged while running fn. The log
+    /// output does not carry the level, so tell the warnings apart from the
+    /// VERBOSE repeats by text: only the repeats end in ", repeated.". This
+    /// keeps the count right whether or not LOGLEVEL compiles VERBOSE in.
+    /// @param fn code to run
+    /// @return number of warnings logged
+    static size_t warnings(std::function<void()> fn)
     {
         testing::internal::CaptureStderr();
         fn();
@@ -166,72 +81,104 @@ TEST_F(InputTest, ErrorWarnings)
             }
         }
         return count;
-    };
-    EXPECT_CALL(mHwIf_, input_error(_, _, _)).Times(::testing::AnyNumber());
+    }
 
-    // Repeated errors for the same input and command warn once.
-    EXPECT_EQ(1u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
-    }));
+    ::testing::StrictMock<MyMockRxFlow> mRxFlow_; ///< mock receive flow
+    ::testing::StrictMock<MockTxFlow> mTxFlow_; ///< mock transmit flow
+    ::testing::StrictMock<MockTrainHwInterface> mHwIf_; ///< mock train hardware
+    Input *input_; ///< input instance
+};
 
-    // A different command on the same input warns again, once.
-    EXPECT_EQ(1u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
-        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
-    }));
-
-    // A different input warns again.
-    EXPECT_EQ(1u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x07"s);
-    }));
-
-    // A success response clears only that input and command.
-    EXPECT_EQ(1u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_STATE, "\x00\x00"s "\xff"s);
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
-        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
-    }));
-
-    // A successful query clears the query warning.
-    EXPECT_CALL(mHwIf_, input_state(255, 1)).Times(1);
-    EXPECT_EQ(2u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
-        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
-        receive(Defs::RESP_INPUT_STATE_QUERY, "\x00\x00"s "\xff"s "\x01"s);
-        receive(Defs::RESP_INPUT_STATE_QUERY, "\x20\x01"s "\xff"s "\x00"s);
-    }));
-
-    // reset_warnings() clears everything.
-    input_->reset_warnings();
-    EXPECT_EQ(3u, warnings([this]()
-    {
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\xff"s);
-        receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\xff"s);
-        receive(Defs::RESP_INPUT_STATE, "\x20\x01"s "\x07"s);
-    }));
+TEST_F(InputTest, Create)
+{
 }
 
-TEST_F(InputTest, ConfigureResponse)
+TEST_F(InputTest, ReportState)
+{
+    EXPECT_CALL(mTxFlow_,
+        send_packet(Defs::get_input_state_payload(0x1234, 74))).Times(1);
+    input_->report_state(0x1234, 74);
+}
+
+TEST_F(InputTest, StateResponse)
 {
     using namespace std::literals;
 
-    // Success, not reported.
-    receive(Defs::RESP_INPUT_CONFIGURE, "\x00\x00"s "\x03"s);
+    // Success, not reported. Any input_state_error() call fails the strict
+    // mock.
+    state_response(Defs::INPUT_SUCCESS, 0x00ff);
 
     // Error, reported with the input from the response.
-    EXPECT_CALL(mHwIf_,
-        input_error(Defs::CMD_INPUT_CONFIGURE, 3, 0x2002)).Times(1);
-    receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s "\x03"s);
+    EXPECT_CALL(mHwIf_, input_state_error(0x00ff, Defs::INPUT_UNSUPPORTED))
+        .Times(1);
+    state_response(Defs::INPUT_UNSUPPORTED, 0x00ff);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
 
-    // Too short, dropped.
-    receive(Defs::RESP_INPUT_CONFIGURE, "\x20\x02"s);
+    // Repeated errors are still all reported; only the logging is reduced.
+    EXPECT_CALL(mHwIf_, input_state_error(0x1234, Defs::INPUT_UNSUPPORTED))
+        .Times(2);
+    state_response(Defs::INPUT_UNSUPPORTED, 0x1234);
+    state_response(Defs::INPUT_UNSUPPORTED, 0x1234);
+    testing::Mock::VerifyAndClearExpectations(&mHwIf_);
+
+    // Too short, dropped. The non-zero error would be reported if the length
+    // were not checked, and the strict mock would catch the
+    // input_state_error() call.
+    receive(Defs::RESP_INPUT_STATE, "\x10\x81\x00"s);
+    receive(Defs::RESP_INPUT_STATE, "\x10"s);
+    receive(Defs::RESP_INPUT_STATE, ""s);
+}
+
+TEST_F(InputTest, ErrorWarnings)
+{
+    using ::testing::_;
+    EXPECT_CALL(mHwIf_, input_state_error(_, _))
+        .Times(::testing::AnyNumber());
+
+    // Repeated errors for the same input warn once.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        state_response(Defs::INPUT_UNSUPPORTED, 255);
+        state_response(Defs::INPUT_UNSUPPORTED, 255);
+    }));
+
+    // A different input warns again, once.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        state_response(Defs::INPUT_UNSUPPORTED, 7);
+        state_response(Defs::INPUT_UNSUPPORTED, 7);
+    }));
+
+    // A success response clears only that input.
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        state_response(Defs::INPUT_SUCCESS, 255);
+        state_response(Defs::INPUT_UNSUPPORTED, 255);
+        state_response(Defs::INPUT_UNSUPPORTED, 7);
+    }));
+
+    // reset_warnings() clears every input.
+    input_->reset_warnings();
+    EXPECT_EQ(2u, warnings([this]()
+    {
+        state_response(Defs::INPUT_UNSUPPORTED, 255);
+        state_response(Defs::INPUT_UNSUPPORTED, 7);
+    }));
+
+    // Up to 8 inputs are remembered. Inputs 255 and 7 plus 6 more fill the
+    // list; a ninth replaces the oldest (255), which then warns again.
+    EXPECT_EQ(7u, warnings([this]()
+    {
+        for (uint16_t input = 100; input < 107; ++input)
+        {
+            state_response(Defs::INPUT_UNSUPPORTED, input);
+        }
+        state_response(Defs::INPUT_UNSUPPORTED, 7);
+    }));
+    EXPECT_EQ(1u, warnings([this]()
+    {
+        state_response(Defs::INPUT_UNSUPPORTED, 255);
+    }));
 }
 
 TEST_F(InputTest, StateQueryCommand)
@@ -243,28 +190,29 @@ TEST_F(InputTest, StateQueryCommand)
     using ::testing::SetArgPointee;
 
     // Supported input, value reported.
-    EXPECT_CALL(mHwIf_, input_query(255, _))
-        .WillOnce(DoAll(SetArgPointee<1>(74), Return(Defs::INPUT_SUCCESS)));
+    EXPECT_CALL(mHwIf_, input_query(0x1234, _))
+        .WillOnce(
+            DoAll(SetArgPointee<1>(0xABCD), Return(Defs::INPUT_SUCCESS)));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_resp_payload(
-                              Defs::INPUT_SUCCESS, 255, 74)))
+                              Defs::INPUT_SUCCESS, 0x1234, 0xABCD)))
         .Times(1);
-    receive(Defs::CMD_INPUT_STATE_QUERY, "\xff"s);
+    receive(Defs::CMD_INPUT_STATE_QUERY, "\x12\x34"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
     testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
 
-    // Unsupported input, error reported with a zero value.
+    // Busy, error reported with a zero value.
     EXPECT_CALL(mHwIf_, input_query(7, _))
         .WillOnce(
-            DoAll(SetArgPointee<1>(99), Return(Defs::INPUT_UNSUPPORTED)));
+            DoAll(SetArgPointee<1>(99), Return(Defs::INPUT_QUERY_BUSY)));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_state_query_resp_payload(
-                              Defs::INPUT_UNSUPPORTED, 7, 0)))
+                              Defs::INPUT_QUERY_BUSY, 7, 0)))
         .Times(1);
-    receive(Defs::CMD_INPUT_STATE_QUERY, "\x07"s);
+    receive(Defs::CMD_INPUT_STATE_QUERY, "\x00\x07"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
     testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
 
     // Too short, dropped.
-    receive(Defs::CMD_INPUT_STATE_QUERY, ""s);
+    receive(Defs::CMD_INPUT_STATE_QUERY, "\x12"s);
 }
 
 TEST_F(InputTest, ConfigureCommand)
@@ -273,27 +221,27 @@ TEST_F(InputTest, ConfigureCommand)
     using ::testing::Return;
 
     // Supported configuration.
-    EXPECT_CALL(mHwIf_, input_configure(3, Defs::INPUT_ANALOG))
+    EXPECT_CALL(mHwIf_, input_configure(0x0203, Defs::INPUT_ANALOG_SIGNED))
         .WillOnce(Return(Defs::INPUT_SUCCESS));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_resp_payload(
-                              Defs::INPUT_SUCCESS, 3)))
+                              Defs::INPUT_SUCCESS, 0x0203)))
         .Times(1);
-    receive(Defs::CMD_INPUT_CONFIGURE, "\x03\x01"s);
+    receive(Defs::CMD_INPUT_CONFIGURE, "\x02\x03\x01"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
     testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
 
     // Unsupported configuration.
-    EXPECT_CALL(mHwIf_, input_configure(3, Defs::OUTPUT_DIGITAL))
+    EXPECT_CALL(mHwIf_, input_configure(0x0203, Defs::OUTPUT_DIGITAL))
         .WillOnce(Return(Defs::INPUT_UNSUPPORTED_CONFIGURE));
     EXPECT_CALL(mTxFlow_, send_packet(Defs::get_input_configure_resp_payload(
-                              Defs::INPUT_UNSUPPORTED_CONFIGURE, 3)))
+                              Defs::INPUT_UNSUPPORTED_CONFIGURE, 0x0203)))
         .Times(1);
-    receive(Defs::CMD_INPUT_CONFIGURE, "\x03\x02"s);
+    receive(Defs::CMD_INPUT_CONFIGURE, "\x02\x03\x03"s);
     testing::Mock::VerifyAndClearExpectations(&mHwIf_);
     testing::Mock::VerifyAndClearExpectations(&mTxFlow_);
 
     // Too short, dropped.
-    receive(Defs::CMD_INPUT_CONFIGURE, "\x03"s);
+    receive(Defs::CMD_INPUT_CONFIGURE, "\x02\x03"s);
 }
 
 } // namespace traction_modem

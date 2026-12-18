@@ -37,6 +37,7 @@
 #include <string>
 #include <endian.h>
 
+#include "openlcb/Defs.hxx"
 #include "openlcb/Velocity.hxx"
 #include "os/os.h"
 #include "utils/Crc.hxx"
@@ -88,9 +89,17 @@ struct Defs
         CMD_OUTPUT_STATE       = 0x0300, ///< command the output state
         CMD_OUTPUT_STATE_QUERY = 0x0301, ///< query the output state
         CMD_OUTPUT_RESTART     = 0x0302, ///< synchronize/restart the output
-        CMD_INPUT_STATE        = 0x0304, ///< report an input state
-        CMD_INPUT_STATE_QUERY  = 0x0305, ///< query an input state
-        CMD_INPUT_CONFIGURE    = 0x0306, ///< configure an input
+        // Inputs are on the modem, and their numbers are fixed by the board
+        // design: there is no way to discover them over the link. Input state
+        // only ever goes from the modem to the decoder, where the logic that
+        // consumes it lives.
+        /// report a modem input state to the decoder (modem to decoder); the
+        /// response carries only an error code, useful mainly for debugging
+        CMD_INPUT_STATE        = 0x0304,
+        /// query a modem input state (decoder to modem)
+        CMD_INPUT_STATE_QUERY  = 0x0305,
+        /// configure a modem input (decoder to modem), see InputConfig
+        CMD_INPUT_CONFIGURE    = 0x0306,
         CMD_MEM_R              = 0x1000, ///< memory read
         CMD_MEM_W              = 0x1001, ///< memory write
 
@@ -144,20 +153,32 @@ struct Defs
         MODE_APP  = 1, ///< the train is running its application
     };
 
-    /// Input configure command value field options.
+    /// Input configure command value field options. This serves boards whose
+    /// pins can be used either way, such as the NMRA standard decoder
+    /// interfaces, where a pin can be configured as an input or an output.
+    /// The board's hardware configuration knows which pins overlap this way,
+    /// including which output number an input becomes when configured as an
+    /// output.
     enum InputConfig : uint8_t
     {
-        INPUT_DIGITAL  = 0, ///< digital input (default)
-        INPUT_ANALOG   = 1, ///< analog input
-        OUTPUT_DIGITAL = 2, ///< digital output
+        INPUT_DIGITAL         = 0, ///< digital input (default)
+        INPUT_ANALOG_SIGNED   = 1, ///< analog input, int16_t value
+        INPUT_ANALOG_UNSIGNED = 2, ///< analog input, uint16_t value
+        OUTPUT_DIGITAL        = 3, ///< digital output
     };
 
-    /// Error codes of the input responses.
+    /// Error codes of the input responses, harmonized with the OpenLCB error
+    /// codes.
     enum InputError : uint16_t
     {
-        INPUT_SUCCESS                = 0x0000, ///< success, no error
-        INPUT_UNSUPPORTED            = 0x2001, ///< unsupported input
-        INPUT_UNSUPPORTED_CONFIGURE  = 0x2002, ///< unsupported configuration
+        /// success, no error
+        INPUT_SUCCESS = openlcb::Defs::ERROR_CODE_OK,
+        /// unsupported (invalid) input number
+        INPUT_UNSUPPORTED = openlcb::Defs::ERROR_INVALID_ARGS | 1,
+        /// the input does not support the requested configuration
+        INPUT_UNSUPPORTED_CONFIGURE = openlcb::Defs::ERROR_UNIMPLEMENTED | 1,
+        /// busy, the input state query cannot be answered now; try again later
+        INPUT_QUERY_BUSY = openlcb::Defs::ERROR_TEMPORARY | 0x20,
     };
 
     enum BaudRates : uint16_t
@@ -216,17 +237,17 @@ struct Defs
     /// Length of the data payload of an output restart packet.
     static constexpr unsigned LEN_OUTPUT_RESTART = 2;
     /// Length of the data payload of an input state packet.
-    static constexpr unsigned LEN_INPUT_STATE = 2;
+    static constexpr unsigned LEN_INPUT_STATE = 4;
     /// Length of the data payload of an input state response packet.
-    static constexpr unsigned LEN_INPUT_STATE_RESP = 3;
+    static constexpr unsigned LEN_INPUT_STATE_RESP = 4;
     /// Length of the data payload of an input state query packet.
-    static constexpr unsigned LEN_INPUT_STATE_QUERY = 1;
+    static constexpr unsigned LEN_INPUT_STATE_QUERY = 2;
     /// Length of the data payload of an input state query response packet.
-    static constexpr unsigned LEN_INPUT_STATE_QUERY_RESP = 4;
+    static constexpr unsigned LEN_INPUT_STATE_QUERY_RESP = 6;
     /// Length of the data payload of an input configure packet.
-    static constexpr unsigned LEN_INPUT_CONFIGURE = 2;
+    static constexpr unsigned LEN_INPUT_CONFIGURE = 3;
     /// Length of the data payload of an input configure response packet.
-    static constexpr unsigned LEN_INPUT_CONFIGURE_RESP = 3;
+    static constexpr unsigned LEN_INPUT_CONFIGURE_RESP = 4;
     /// Length of the data payload of a set estop packet.
     static constexpr unsigned LEN_MEM_R = 6;
     /// Base length of the data, add the number of payload bytes.
@@ -422,7 +443,7 @@ struct Defs
     struct InputStateQuery
     {
         Header header_; ///< packet header
-        uint8_t input_; ///< input number
+        uint16_t input_; ///< input number
         uint8_t end; ///< used for alignment and length validation only
     };
     static_assert(
@@ -434,7 +455,7 @@ struct Defs
     struct InputConfigure
     {
         Header header_; ///< packet header
-        uint8_t input_; ///< input number
+        uint16_t input_; ///< input number
         uint8_t config_; ///< configuration, see InputConfig
         uint8_t end; ///< used for alignment and length validation only
     };
@@ -443,38 +464,19 @@ struct Defs
         "InputConfigure struct length or alignment mismatch.");
     static_assert(std::is_standard_layout<InputConfigure>::value == true);
 
-    /// Structure of an input response that carries an error code and the
-    /// input number: input state response and input configure response.
-    struct InputErrorResponse
+    /// Structure of an input state response.
+    struct InputStateResponse
     {
         Header header_; ///< packet header
         uint16_t error_; ///< error code
-        uint8_t input_; ///< input number
+        uint16_t input_; ///< input number
         uint8_t end; ///< used for alignment and length validation only
     };
     static_assert(
-        offsetof(InputErrorResponse, end) ==
+        offsetof(InputStateResponse, end) ==
             (LEN_HEADER + LEN_INPUT_STATE_RESP),
-        "InputErrorResponse struct length or alignment mismatch.");
-    static_assert(LEN_INPUT_STATE_RESP == LEN_INPUT_CONFIGURE_RESP,
-        "InputErrorResponse is shared by both input error responses.");
-    static_assert(std::is_standard_layout<InputErrorResponse>::value == true);
-
-    /// Structure of an input state query response.
-    struct InputStateQueryResponse
-    {
-        Header header_; ///< packet header
-        uint16_t error_; ///< error code
-        uint8_t input_; ///< input number
-        uint8_t value_; ///< 0 = off, non-zero = on, or an analog value
-        uint8_t end; ///< used for alignment and length validation only
-    };
-    static_assert(
-        offsetof(InputStateQueryResponse, end) ==
-            (LEN_HEADER + LEN_INPUT_STATE_QUERY_RESP),
-        "InputStateQueryResponse struct length or alignment mismatch.");
-    static_assert(
-        std::is_standard_layout<InputStateQueryResponse>::value == true);
+        "InputStateResponse struct length or alignment mismatch.");
+    static_assert(std::is_standard_layout<InputStateResponse>::value == true);
 
     /// Structure of a write packet.
     struct Write
@@ -575,42 +577,15 @@ struct Defs
 
     /// Computes the payload to report an input state.
     /// @param input input number
-    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
+    /// @param value 0 = off, non-zero = on, or an analog value: uint16_t, or
+    ///        int16_t cast to uint16_t for a signed analog input
     /// @return wire formatted payload
-    static Payload get_input_state_payload(uint8_t input, uint8_t value)
+    static Payload get_input_state_payload(uint16_t input, uint16_t value)
     {
         Payload p;
         prepare(&p, CMD_INPUT_STATE, LEN_INPUT_STATE);
-        append_uint8(&p, input);
-        append_uint8(&p, value);
-
-        append_crc(&p);
-        return p;
-    }
-
-    /// Computes the payload to query an input state.
-    /// @param input input number
-    /// @return wire formatted payload
-    static Payload get_input_state_query_payload(uint8_t input)
-    {
-        Payload p;
-        prepare(&p, CMD_INPUT_STATE_QUERY, LEN_INPUT_STATE_QUERY);
-        append_uint8(&p, input);
-
-        append_crc(&p);
-        return p;
-    }
-
-    /// Computes the payload to configure an input.
-    /// @param input input number
-    /// @param config configuration, see InputConfig
-    /// @return wire formatted payload
-    static Payload get_input_configure_payload(uint8_t input, uint8_t config)
-    {
-        Payload p;
-        prepare(&p, CMD_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE);
-        append_uint8(&p, input);
-        append_uint8(&p, config);
+        append_uint16(&p, input);
+        append_uint16(&p, value);
 
         append_crc(&p);
         return p;
@@ -619,16 +594,17 @@ struct Defs
     /// Computes the payload of an input state query response.
     /// @param error error code, see InputError
     /// @param input input number
-    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
+    /// @param value 0 = off, non-zero = on, or an analog value: uint16_t, or
+    ///        int16_t cast to uint16_t for a signed analog input
     /// @return wire formatted payload
     static Payload get_input_state_query_resp_payload(
-        uint16_t error, uint8_t input, uint8_t value)
+        uint16_t error, uint16_t input, uint16_t value)
     {
         Payload p;
         prepare(&p, RESP_INPUT_STATE_QUERY, LEN_INPUT_STATE_QUERY_RESP);
         append_uint16(&p, error);
-        append_uint8(&p, input);
-        append_uint8(&p, value);
+        append_uint16(&p, input);
+        append_uint16(&p, value);
 
         append_crc(&p);
         return p;
@@ -639,12 +615,12 @@ struct Defs
     /// @param input input number
     /// @return wire formatted payload
     static Payload get_input_configure_resp_payload(
-        uint16_t error, uint8_t input)
+        uint16_t error, uint16_t input)
     {
         Payload p;
         prepare(&p, RESP_INPUT_CONFIGURE, LEN_INPUT_CONFIGURE_RESP);
         append_uint16(&p, error);
-        append_uint8(&p, input);
+        append_uint16(&p, input);
 
         append_crc(&p);
         return p;

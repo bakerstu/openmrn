@@ -137,39 +137,35 @@ public:
     {
     }
 
-    /// Report the state of a decoder input, in response to an input state
-    /// query.
-    /// @param input input number
-    /// @param value 0 = off, non-zero = on, or an analog value (0 to 255)
-    virtual void input_state(uint8_t input, uint8_t value)
-    {
-    }
+    // Inputs are all on the modem; input numbers are modem input numbers.
 
-    /// Report an error response from the decoder to an input command sent by
-    /// the modem.
-    /// @param command command the decoder rejected: Defs::CMD_INPUT_STATE,
-    ///        Defs::CMD_INPUT_STATE_QUERY or Defs::CMD_INPUT_CONFIGURE
-    /// @param input input number, from the response
+    /// Report an error response from the decoder to a modem input state
+    /// report (Input::report_state()).
+    /// @param input modem input number, from the response
     /// @param error error code, see Defs::InputError
-    virtual void input_error(uint16_t command, uint8_t input, uint16_t error)
+    virtual void input_state_error(uint16_t input, uint16_t error)
     {
     }
 
-    /// Handle an input state query from the decoder to the modem.
-    /// @param input input number
+    /// Answer an input state query from the decoder for a modem input.
+    /// @param input modem input number
     /// @param value location to store the input value: 0 = off, non-zero =
-    ///        on, or an analog value (0 to 255); only valid on success
-    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder
-    virtual Defs::InputError input_query(uint8_t input, uint8_t *value)
+    ///        on, or an analog value: uint16_t, or int16_t cast to uint16_t
+    ///        for a signed analog input; only valid on success
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder,
+    ///         such as Defs::INPUT_UNSUPPORTED or Defs::INPUT_QUERY_BUSY
+    virtual Defs::InputError input_query(uint16_t input, uint16_t *value)
     {
         return Defs::INPUT_UNSUPPORTED;
     }
 
-    /// Handle an input configure request from the decoder to the modem.
-    /// @param input input number
+    /// Handle an input configure request from the decoder for a modem input.
+    /// @param input modem input number
     /// @param config configuration, see Defs::InputConfig
-    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder
-    virtual Defs::InputError input_configure(uint8_t input, uint8_t config)
+    /// @return Defs::INPUT_SUCCESS, or the error to report to the decoder,
+    ///         such as Defs::INPUT_UNSUPPORTED or
+    ///         Defs::INPUT_UNSUPPORTED_CONFIGURE
+    virtual Defs::InputError input_configure(uint16_t input, uint8_t config)
     {
         return Defs::INPUT_UNSUPPORTED;
     }

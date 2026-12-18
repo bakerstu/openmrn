@@ -26,7 +26,8 @@
  *
  * @file Input.cxx
  *
- * Logic for reporting, querying and configuring inputs.
+ * Logic for the modem inputs: reporting them to the decoder, and answering
+ * the decoder's input state queries and input configure requests.
  *
  * @author Stuart Baker
  * @date 16 December 2026
@@ -51,8 +52,6 @@ Input::Input(TxInterface *tx_flow, RxInterface *rx_flow,
     , hwIf_(hw_interface)
 {
     rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE);
-    rxFlow_->register_handler(this, Defs::RESP_INPUT_STATE_QUERY);
-    rxFlow_->register_handler(this, Defs::RESP_INPUT_CONFIGURE);
     rxFlow_->register_handler(this, Defs::CMD_INPUT_STATE_QUERY);
     rxFlow_->register_handler(this, Defs::CMD_INPUT_CONFIGURE);
 }
@@ -66,27 +65,11 @@ Input::~Input()
 }
 
 //
-// Input::state()
+// Input::report_state()
 //
-void Input::state(uint8_t input, uint8_t value)
+void Input::report_state(uint16_t input, uint16_t value)
 {
     txFlow_->send_packet(Defs::get_input_state_payload(input, value));
-}
-
-//
-// Input::query()
-//
-void Input::query(uint8_t input)
-{
-    txFlow_->send_packet(Defs::get_input_state_query_payload(input));
-}
-
-//
-// Input::configure()
-//
-void Input::configure(uint8_t input, uint8_t config)
-{
-    txFlow_->send_packet(Defs::get_input_configure_payload(input, config));
 }
 
 //
@@ -107,14 +90,15 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
             }
             const Defs::InputStateQuery *isq =
                 (const Defs::InputStateQuery *)p.data();
-            uint8_t value = 0;
-            Defs::InputError err = hwIf_->input_query(isq->input_, &value);
+            uint16_t input = be16toh(isq->input_);
+            uint16_t value = 0;
+            Defs::InputError err = hwIf_->input_query(input, &value);
             if (err != Defs::INPUT_SUCCESS)
             {
                 value = 0;
             }
-            txFlow_->send_packet(Defs::get_input_state_query_resp_payload(
-                err, isq->input_, value));
+            txFlow_->send_packet(
+                Defs::get_input_state_query_resp_payload(err, input, value));
             break;
         }
         case Defs::CMD_INPUT_CONFIGURE:
@@ -126,54 +110,30 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
             }
             const Defs::InputConfigure *ic =
                 (const Defs::InputConfigure *)p.data();
-            Defs::InputError err =
-                hwIf_->input_configure(ic->input_, ic->config_);
+            uint16_t input = be16toh(ic->input_);
+            Defs::InputError err = hwIf_->input_configure(input, ic->config_);
             txFlow_->send_packet(
-                Defs::get_input_configure_resp_payload(err, ic->input_));
+                Defs::get_input_configure_resp_payload(err, input));
             break;
         }
         case Defs::RESP_INPUT_STATE:
-        case Defs::RESP_INPUT_CONFIGURE:
         {
             if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_STATE_RESP)
             {
-                LOG(WARNING, "[ModemInput] Short response 0x%04x.",
-                    b->data()->command());
+                LOG(WARNING, "[ModemInput] Short input state response.");
                 break;
             }
-            const Defs::InputErrorResponse *ier =
-                (const Defs::InputErrorResponse *)p.data();
-            uint16_t err = be16toh(ier->error_);
-            // The command is the response with the response bit cleared.
-            uint16_t command = b->data()->command() & ~Defs::RESPONSE;
+            const Defs::InputStateResponse *isr =
+                (const Defs::InputStateResponse *)p.data();
+            uint16_t input = be16toh(isr->input_);
+            uint16_t err = be16toh(isr->error_);
             if (err == Defs::INPUT_SUCCESS)
             {
-                success(command, ier->input_);
+                success(input);
             }
             else
             {
-                error(command, ier->input_, err);
-            }
-            break;
-        }
-        case Defs::RESP_INPUT_STATE_QUERY:
-        {
-            if (p.size() < Defs::LEN_BASE + Defs::LEN_INPUT_STATE_QUERY_RESP)
-            {
-                LOG(WARNING, "[ModemInput] Short input state query response.");
-                break;
-            }
-            const Defs::InputStateQueryResponse *isqr =
-                (const Defs::InputStateQueryResponse *)p.data();
-            uint16_t err = be16toh(isqr->error_);
-            if (err == Defs::INPUT_SUCCESS)
-            {
-                success(Defs::CMD_INPUT_STATE_QUERY, isqr->input_);
-                hwIf_->input_state(isqr->input_, isqr->value_);
-            }
-            else
-            {
-                error(Defs::CMD_INPUT_STATE_QUERY, isqr->input_, err);
+                error(input, err);
             }
             break;
         }
@@ -183,23 +143,30 @@ void Input::send(Buffer<Message> *buf, unsigned prio)
 //
 // Input::error()
 //
-void Input::error(uint16_t command, uint8_t input, uint16_t err)
+void Input::error(uint16_t input, uint16_t err)
 {
-    uint32_t &word = warned_[warned_index(command)][input / 32];
-    uint32_t mask = UINT32_C(1) << (input % 32);
-    if (word & mask)
+    for (unsigned i = 0; i < warnedCount_; ++i)
     {
-        LOG(VERBOSE,
-            "[ModemInput] Input %u command 0x%04x error 0x%04x, repeated.",
-            input, command, err);
+        if (warned_[i] == input)
+        {
+            LOG(VERBOSE,
+                "[ModemInput] Input %u state error 0x%04x, repeated.", input,
+                err);
+            hwIf_->input_state_error(input, err);
+            return;
+        }
+    }
+    if (warnedCount_ < WARNED_MAX)
+    {
+        warned_[warnedCount_++] = input;
     }
     else
     {
-        word |= mask;
-        LOG(WARNING, "[ModemInput] Input %u command 0x%04x error 0x%04x.",
-            input, command, err);
+        warned_[warnedNext_] = input;
+        warnedNext_ = (warnedNext_ + 1) % WARNED_MAX;
     }
-    hwIf_->input_error(command, input, err);
+    LOG(WARNING, "[ModemInput] Input %u state error 0x%04x.", input, err);
+    hwIf_->input_state_error(input, err);
 }
 
 } // namespace traction_modem

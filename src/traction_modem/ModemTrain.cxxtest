@@ -30,10 +30,6 @@ protected:
         EXPECT_CALL(mRxFlow_, register_handler(_, Defs::RESP_INPUT_STATE, _))
             .Times(1);
         EXPECT_CALL(mRxFlow_,
-            register_handler(_, Defs::RESP_INPUT_STATE_QUERY, _)).Times(1);
-        EXPECT_CALL(mRxFlow_,
-            register_handler(_, Defs::RESP_INPUT_CONFIGURE, _)).Times(1);
-        EXPECT_CALL(mRxFlow_,
             register_handler(_, Defs::CMD_INPUT_STATE_QUERY, _)).Times(1);
         EXPECT_CALL(mRxFlow_,
             register_handler(_, Defs::CMD_INPUT_CONFIGURE, _)).Times(1);
