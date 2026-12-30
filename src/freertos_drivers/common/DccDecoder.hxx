@@ -150,6 +150,21 @@ public:
     /// the packet end 1 bit complete)
     static const auto RAILCOM_CUTOUT_END = 471;
 
+    /// Retrieves statistics about the incoming DCC signal (preamble lengths,
+    /// RailCom cutout presence). Thread-safe without locking: each counter
+    /// is a single word, and the subset counters are read before the total,
+    /// so their increments never exceed the increment of packetCount.
+    /// @param stats will be filled in with a copy of the current
+    /// statistics. The counters are monotonic; compare two snapshots to get
+    /// the information about the packets in between.
+    void get_signal_stats(dcc::DccSignalStats *stats)
+    {
+        const volatile dcc::DccSignalStats &s = signalStats_;
+        stats->cutoutCount = s.cutoutCount;
+        stats->shortPreambleCount = s.shortPreambleCount;
+        stats->packetCount = s.packetCount;
+    }
+
 private:
     /** Read from a file or device.
      * @param file file reference for this device
@@ -276,6 +291,9 @@ private:
     /// DCC packet decoder state machine and internal state.
     dcc::DccDecoder decoder_ {Module::get_ticks_per_usec()};
 
+    /// Statistics about the incoming signal. Written by the interrupt.
+    dcc::DccSignalStats signalStats_;
+
     DISALLOW_COPY_AND_ASSIGN(DccDecoder);
 };
 
@@ -398,6 +416,8 @@ __attribute__((optimize("-O3"))) void DccDecoder<Module>::interrupt_handler()
             {
                 nextPacketFilled_ = true;
             }
+            signalStats_.add_packet(
+                decoder_.preamble_bits(), decoder_.had_railcom_cutout());
             Module::trigger_os_interrupt();
         }
         else if (decoder_.state() == dcc::DccDecoder::DCC_CUTOUT)

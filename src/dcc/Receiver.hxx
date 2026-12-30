@@ -40,9 +40,9 @@
 
 #include "executor/StateFlow.hxx"
 
-#ifdef __FreeRTOS__
+#if defined(__FreeRTOS__)
 #include "freertos/can_ioctl.h"
-#else
+#elif defined(ESP_PLATFORM)
 #include "can_ioctl.h"
 #endif
 #include "freertos_drivers/common/SimpleLog.hxx"
@@ -54,6 +54,49 @@
 
 namespace dcc
 {
+
+/// Statistics about the properties of the incoming DCC signal. Collected
+/// by the DCC decoder driver from the information given by DccDecoder for
+/// each received packet. All counters are monotonic (wrapping); the users
+/// are expected to take two snapshots and look at the difference. Each
+/// counter is a single word, so it can be read without locking.
+struct DccSignalStats
+{
+    /// Minimum number of preamble bits needed to generate a RailCom cutout
+    /// (in a booster) without breaking the next packet. The cutout ends ~430
+    /// usec after the end bit, using up 4 bits of the preamble. Decoders
+    /// reject packets with less than 10 preamble bits; this leaves one bit of
+    /// margin.
+    static constexpr uint8_t MIN_PREAMBLE_FOR_CUTOUT = 15;
+
+    /// Records a received DCC packet.
+    /// @param preamble_bits number of preamble bits of the packet, 0 if
+    /// unknown. (See DccDecoder::preamble_bits()).
+    /// @param railcom_cutout true if the packet was preceded by a RailCom
+    /// cutout. (See DccDecoder::had_railcom_cutout()).
+    void add_packet(uint8_t preamble_bits, bool railcom_cutout)
+    {
+        if (railcom_cutout)
+        {
+            ++cutoutCount;
+        }
+        else if (preamble_bits && preamble_bits < MIN_PREAMBLE_FOR_CUTOUT)
+        {
+            ++shortPreambleCount;
+        }
+        ++packetCount;
+    }
+
+    /// Number of DCC packets received.
+    uint32_t packetCount {0};
+    /// Number of DCC packets that were preceded by a RailCom cutout in the
+    /// incoming signal.
+    uint32_t cutoutCount {0};
+    /// Number of DCC packets not preceded by a RailCom cutout, whose
+    /// preamble was too short to generate a RailCom cutout (shorter than
+    /// MIN_PREAMBLE_FOR_CUTOUT bits).
+    uint32_t shortPreambleCount {0};
+};
 
 /// State machine for decoding a DCC packet flow. Supports both DCC and
 /// Marklin-Motorola packets.
@@ -69,6 +112,10 @@ public:
         timings_[MM_PREAMBLE].set(tick_per_usec, 1000, -1);
         timings_[MM_SHORT].set(tick_per_usec, 20, 32);
         timings_[MM_LONG].set(tick_per_usec, 200, 216);
+        timings_[RAILCOM_GAP].set(tick_per_usec, 300, 2000);
+        preambleKnown_ = 0;
+        cutoutSeen_ = 0;
+        pktCutout_ = 0;
     }
 
     /// Internal states of the decoding state machine.
@@ -133,6 +180,16 @@ public:
             {
                 if (timings_[DCC_ONE].match(value))
                 {
+                    if (parseState_ != DCC_PACKET_FINISHED &&
+                        !(cutoutSeen_ && preambleHalfs_ == 0))
+                    {
+                        // We do not know where the preamble started. (The
+                        // exception is a partial half-bit after a RailCom
+                        // cutout, when the preamble starts now.)
+                        preambleKnown_ = 0;
+                        cutoutSeen_ = 0;
+                    }
+                    count_preamble_half();
                     parseCount_ = 0;
                     parseState_ = DCC_PREAMBLE;
                     return;
@@ -151,12 +208,15 @@ public:
             {
                 if (timings_[DCC_ONE].match(value))
                 {
+                    count_preamble_half();
                     parseCount_++;
                     return;
                 }
                 if (timings_[DCC_ZERO].match(value) && (parseCount_ >= 20))
                 {
                     parseState_ = DCC_END_OF_PREAMBLE;
+                    pktPreambleBits_ = preambleKnown_ ? preambleHalfs_ / 2 : 0;
+                    pktCutout_ = cutoutSeen_;
                     return;
                 }
                 break;
@@ -228,6 +288,10 @@ public:
                             }
                             pkt_->dlc++;
                         }
+                        // The preamble of the next packet starts here.
+                        preambleHalfs_ = 0;
+                        preambleKnown_ = 1;
+                        cutoutSeen_ = 0;
                         parseState_ = DCC_MAYBE_CUTOUT;
                         return;
                     }
@@ -279,6 +343,7 @@ public:
             }
             case DCC_MAYBE_CUTOUT:
             {
+                check_railcom_gap(value);
                 if (value < timings_[DCC_ZERO].min_value)
                 {
                     parseState_ = DCC_CUTOUT;
@@ -289,6 +354,7 @@ public:
             }
             case DCC_CUTOUT:
             {
+                check_railcom_gap(value);
                 parseState_ = DCC_PACKET_FINISHED;
                 return;
             }
@@ -368,6 +434,28 @@ public:
             (parseState_ == DCC_DATA_ONE); // one bit comes
     }
 
+    /// Number of preamble bits of the current DCC packet. This is the number
+    /// of full one bits between the end bit of the previous packet (or the
+    /// end of the RailCom cutout, if there was one) and the packet start
+    /// bit. Valid from the time the packet start bit is seen (i.e. during
+    /// decoding the packet and after it is complete) until the end of the
+    /// next packet's preamble.
+    /// @return number of preamble bits, or 0 if not known (e.g. the previous
+    /// packet was not decoded).
+    uint8_t preamble_bits()
+    {
+        return pktPreambleBits_;
+    }
+
+    /// Whether the current DCC packet was preceded by a RailCom cutout in
+    /// the incoming signal. Valid at the same time as preamble_bits().
+    /// @return true if there was a cutout between the end bit of the
+    /// previous packet and the preamble of the current packet.
+    bool had_railcom_cutout()
+    {
+        return pktCutout_;
+    }
+
 private:
     /// Counter that works through bit patterns.
     uint8_t parseCount_ = 0;
@@ -375,6 +463,18 @@ private:
     uint8_t havePacket_ : 1;
     /// True if we need to check CRC
     uint8_t checkCRC_ : 1;
+    /// True if preambleHalfs_ counts from the end of the previous packet.
+    uint8_t preambleKnown_ : 1;
+    /// True if we've seen a RailCom cutout since the end of the previous
+    /// packet.
+    uint8_t cutoutSeen_ : 1;
+    /// Latched value of cutoutSeen_ for the current packet.
+    uint8_t pktCutout_ : 1;
+    /// Number of one half-bits seen since the end of the previous packet (or
+    /// since the RailCom cutout).
+    uint8_t preambleHalfs_ = 0;
+    /// Number of preamble bits of the current packet, 0 if unknown.
+    uint8_t pktPreambleBits_ = 0;
     /// Checksum state for XOR checksum.
     uint8_t xorState_;
     /// Checksum state for CRC8 checksum.
@@ -394,6 +494,34 @@ private:
         checkCRC_ = 0;
         xorState_ = 0;
         crcState_.init();
+    }
+
+    /// Called for a one half-bit in the preamble.
+    void count_preamble_half()
+    {
+        if (preambleHalfs_ < 255)
+        {
+            ++preambleHalfs_;
+        }
+    }
+
+    /// Called for the half-waves right after the end bit of a packet. Checks
+    /// whether there is a RailCom cutout (a long gap) in the signal, or
+    /// counts the preamble.
+    /// @param value is the number of clock cycles since the last polarity
+    /// change.
+    void check_railcom_gap(uint32_t value)
+    {
+        if (timings_[RAILCOM_GAP].match(value))
+        {
+            cutoutSeen_ = 1;
+            // Preamble bits are counted after the cutout.
+            preambleHalfs_ = 0;
+        }
+        else if (timings_[DCC_ONE].match(value))
+        {
+            count_preamble_half();
+        }
     }
 
     /// Represents the timing of a half-wave of the digital track signal.
@@ -436,6 +564,9 @@ private:
         MM_PREAMBLE,
         MM_SHORT,
         MM_LONG,
+        /// Long gap after the end bit of a packet, caused by a RailCom
+        /// cutout.
+        RAILCOM_GAP,
         MAX_TIMINGS
     };
     /// The various timings by the standards.
@@ -444,6 +575,8 @@ private:
     LogRing<uint16_t, 256> debugLog_;
 #endif
 };
+
+#if defined(__FreeRTOS__) || defined(ESP_PLATFORM)
 
 /// User-space DCC decoding flow. This flow receives a sequence of numbers from
 /// the DCC driver, where each number means a specific number of microseconds
@@ -514,6 +647,8 @@ protected:
     /// these are the numbers we receive from the driver.
     DccDecoder decoder_ {1};
 };
+
+#endif // defined(__FreeRTOS__) || defined(ESP_PLATFORM)
 
 } // namespace dcc
 
