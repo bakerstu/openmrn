@@ -293,3 +293,42 @@ TEST_F(EepromTest, many_overflow) {
     EXPECT_AT(13, "abcd");
     EXPECT_EQ(s, e->activeSector_);
 }
+
+TEST_F(EepromTest, multiblock_write_triggers_overflow) {
+    create();
+    // Seed an existing 8-byte value at offset 16 so stale bytes are non-0xFF.
+    write_to(16, "12345678");
+    EXPECT_AT(16, "12345678");
+    // Fill the active sector until exactly 1 slot remains before compaction.
+    int iter = 0;
+    while (e->avail() > 1) {
+        char d = static_cast<char>((++iter) & 0xff);
+        write_to(60, string(&d, 1));
+    }
+    ASSERT_EQ(1u, e->avail());
+    unsigned before_sector = e->activeSector_;
+
+    // A single multi-block write crosses compaction after writing the first
+    // block(s). Both live reads and a fresh remount from flash must match.
+    write_to(16, "ABCDEFGH");
+    EXPECT_NE(before_sector, e->activeSector_);
+    EXPECT_AT(16, "ABCDEFGH");
+
+    create(false);
+    EXPECT_AT(16, "ABCDEFGH");
+
+    // Also test an unaligned multi-block write landing across compaction.
+    while (e->avail() > 1) {
+        char d = static_cast<char>((++iter) & 0xff);
+        write_to(60, string(&d, 1));
+    }
+    ASSERT_EQ(1u, e->avail());
+    before_sector = e->activeSector_;
+    string payload = "TheQuickBrownFoxJumpsOverTheLazyDog0123456789";
+    write_to(17, payload);
+    EXPECT_NE(before_sector, e->activeSector_);
+    EXPECT_AT(17, payload);
+
+    create(false);
+    EXPECT_AT(17, payload);
+}
