@@ -110,8 +110,9 @@ public:
         timings_[DCC_ONE].set(tick_per_usec, 46, 70);
         timings_[DCC_ZERO].set(tick_per_usec, 84, 10100);
         timings_[MM_PREAMBLE].set(tick_per_usec, 1000, -1);
+        // Marklin-Motorola locomotive bits (208 usec period: 26 usec + 182 usec).
         timings_[MM_SHORT].set(tick_per_usec, 20, 32);
-        timings_[MM_LONG].set(tick_per_usec, 200, 216);
+        timings_[MM_LONG].set(tick_per_usec, 160, 200);
         // RCN-217 cutout end is at most 488 usec; keep well below MM_PREAMBLE
         // (1000+ usec) so a following Motorola preamble is not misclassified.
         timings_[RAILCOM_GAP].set(tick_per_usec, 300, 600);
@@ -195,9 +196,12 @@ public:
                 {
                     clear_packet();
                     pkt_->packet_header.is_marklin = 1;
-                    parseCount_ = 1 << 2;
+                    // Marklin-Motorola has 18 bits: 2 bits in payload[0], then
+                    // 8 bits each in payload[1] and payload[2].
+                    parseCount_ = 1 << 1;
                     parseState_ = MM_DATA;
                     havePacket_ = true;
+                    return;
                 }
                 break;
             }
@@ -356,64 +360,44 @@ public:
             }
             case MM_DATA:
             {
-                if (timings_[MM_LONG].match(value))
+                // Matches TivaDCC / Marklin-Motorola: '0' is short active +
+                // long idle (26 + 182 usec), '1' is long active + short idle
+                // (182 + 26 usec). On the 18th (final) bit, finish right after
+                // the active pulse because its trailing idle half merges into
+                // the following MM preamble/leadout.
+                bool is_zero = timings_[MM_SHORT].match(value);
+                bool is_one = !is_zero && timings_[MM_LONG].match(value);
+                if (is_zero || is_one)
                 {
-                    parseState_ = MM_ZERO;
-                    return;
-                }
-                if (timings_[MM_SHORT].match(value))
-                {
-                    parseState_ = MM_ONE;
+                    if (is_one)
+                    {
+                        pkt_->payload[pkt_->dlc] |= parseCount_;
+                    }
+                    if (pkt_->dlc == 2 && parseCount_ == 1)
+                    {
+                        pkt_->dlc = 3;
+                        parseState_ = MM_PACKET_FINISHED;
+                        return;
+                    }
+                    parseState_ = is_zero ? MM_ZERO : MM_ONE;
                     return;
                 }
                 break;
             }
             case MM_ZERO:
             {
-                if (timings_[MM_SHORT].match(value))
+                if (timings_[MM_LONG].match(value))
                 {
-                    // data_[ofs_] |= 0;
-                    parseCount_ >>= 1;
-                    if (!parseCount_)
-                    {
-                        if (pkt_->dlc == 2)
-                        {
-                            parseState_ = MM_PACKET_FINISHED;
-                            return;
-                        }
-                        else
-                        {
-                            pkt_->dlc++;
-                            parseCount_ = 1 << 7;
-                            pkt_->payload[pkt_->dlc] = 0;
-                        }
-                    }
-                    parseState_ = MM_DATA;
+                    advance_mm_bit();
                     return;
                 }
                 break;
             }
             case MM_ONE:
             {
-                if (timings_[MM_LONG].match(value))
+                if (timings_[MM_SHORT].match(value))
                 {
-                    pkt_->payload[pkt_->dlc] |= parseCount_;
-                    parseCount_ >>= 1;
-                    if (!parseCount_)
-                    {
-                        if (pkt_->dlc == 2)
-                        {
-                            parseState_ = MM_PACKET_FINISHED;
-                            return;
-                        }
-                        else
-                        {
-                            pkt_->dlc++;
-                            parseCount_ = 1 << 7;
-                            pkt_->payload[pkt_->dlc] = 0;
-                        }
-                    }
-                    parseState_ = MM_DATA;
+                    advance_mm_bit();
                     return;
                 }
                 break;
@@ -490,6 +474,19 @@ private:
         crcState_.init();
     }
 
+    /// Advances bit position after the trailing idle half of a non-final MM bit.
+    void advance_mm_bit()
+    {
+        parseCount_ >>= 1;
+        if (!parseCount_)
+        {
+            pkt_->dlc++;
+            parseCount_ = 1 << 7;
+            pkt_->payload[pkt_->dlc] = 0;
+        }
+        parseState_ = MM_DATA;
+    }
+
     /// Called for a one half-bit in the preamble.
     void count_preamble_half()
     {
@@ -535,7 +532,7 @@ private:
             }
             if (max_usec < 0)
             {
-                max_usec = UINT_MAX;
+                max_value = UINT_MAX;
             }
             else
             {
