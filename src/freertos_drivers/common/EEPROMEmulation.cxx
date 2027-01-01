@@ -267,6 +267,11 @@ void EEPROMEmulation::write_fblock(unsigned int index, const uint8_t data[])
 
     if (shadowInRam_)
     {
+        // It is very important to write to the shadow immediately after the
+        // flash write occurs. Anytime after this function returns, additional
+        // operations including a long write could trigger a compaction, and at
+        // compaction time the read would happen from the shadow and not from
+        // flash.
         memcpy(shadow_ + index * BYTES_PER_BLOCK, data, BYTES_PER_BLOCK);
     }
 }
