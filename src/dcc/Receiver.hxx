@@ -69,32 +69,32 @@ struct DccSignalStats
     /// margin.
     static constexpr uint8_t MIN_PREAMBLE_FOR_CUTOUT = 15;
 
-    /// Records a received DCC packet.
+    /// Records a completed DCC packet.
     /// @param preamble_bits number of preamble bits of the packet, 0 if
-    /// unknown. (See DccDecoder::preamble_bits()).
-    /// @param railcom_cutout true if the packet was preceded by a RailCom
-    /// cutout. (See DccDecoder::had_railcom_cutout()).
-    void add_packet(uint8_t preamble_bits, bool railcom_cutout)
+    /// unknown (including packets preceded by a RailCom cutout or Motorola
+    /// packet). (See DccDecoder::preamble_bits()).
+    void add_packet(uint8_t preamble_bits)
     {
-        if (railcom_cutout)
-        {
-            ++cutoutCount;
-        }
-        else if (preamble_bits && preamble_bits < MIN_PREAMBLE_FOR_CUTOUT)
+        if (preamble_bits && preamble_bits < MIN_PREAMBLE_FOR_CUTOUT)
         {
             ++shortPreambleCount;
         }
         ++packetCount;
     }
 
+    /// Records a RailCom cutout observed immediately after a DCC packet.
+    void add_cutout()
+    {
+        ++cutoutCount;
+    }
+
     /// Number of DCC packets received.
     uint32_t packetCount {0};
-    /// Number of DCC packets that were preceded by a RailCom cutout in the
+    /// Number of DCC packets that were followed by a RailCom cutout in the
     /// incoming signal.
     uint32_t cutoutCount {0};
-    /// Number of DCC packets not preceded by a RailCom cutout, whose
-    /// preamble was too short to generate a RailCom cutout (shorter than
-    /// MIN_PREAMBLE_FOR_CUTOUT bits).
+    /// Number of DCC packets whose known full preamble was too short to
+    /// generate a RailCom cutout (shorter than MIN_PREAMBLE_FOR_CUTOUT bits).
     uint32_t shortPreambleCount {0};
 };
 
@@ -112,10 +112,11 @@ public:
         timings_[MM_PREAMBLE].set(tick_per_usec, 1000, -1);
         timings_[MM_SHORT].set(tick_per_usec, 20, 32);
         timings_[MM_LONG].set(tick_per_usec, 200, 216);
-        timings_[RAILCOM_GAP].set(tick_per_usec, 300, 2000);
+        // RCN-217 cutout end is at most 488 usec; keep well below MM_PREAMBLE
+        // (1000+ usec) so a following Motorola preamble is not misclassified.
+        timings_[RAILCOM_GAP].set(tick_per_usec, 300, 600);
         preambleKnown_ = 0;
         cutoutSeen_ = 0;
-        pktCutout_ = 0;
     }
 
     /// Internal states of the decoding state machine.
@@ -180,14 +181,10 @@ public:
             {
                 if (timings_[DCC_ONE].match(value))
                 {
-                    if (parseState_ != DCC_PACKET_FINISHED &&
-                        !(cutoutSeen_ && preambleHalfs_ == 0))
+                    if (parseState_ != DCC_PACKET_FINISHED)
                     {
-                        // We do not know where the preamble started. (The
-                        // exception is a partial half-bit after a RailCom
-                        // cutout, when the preamble starts now.)
+                        // We do not know where the preamble started.
                         preambleKnown_ = 0;
-                        cutoutSeen_ = 0;
                     }
                     count_preamble_half();
                     parseCount_ = 0;
@@ -216,7 +213,6 @@ public:
                 {
                     parseState_ = DCC_END_OF_PREAMBLE;
                     pktPreambleBits_ = preambleKnown_ ? preambleHalfs_ / 2 : 0;
-                    pktCutout_ = cutoutSeen_;
                     return;
                 }
                 break;
@@ -434,26 +430,25 @@ public:
             (parseState_ == DCC_DATA_ONE); // one bit comes
     }
 
-    /// Number of preamble bits of the current DCC packet. This is the number
-    /// of full one bits between the end bit of the previous packet (or the
-    /// end of the RailCom cutout, if there was one) and the packet start
-    /// bit. Valid from the time the packet start bit is seen (i.e. during
-    /// decoding the packet and after it is complete) until the end of the
-    /// next packet's preamble.
-    /// @return number of preamble bits, or 0 if not known (e.g. the previous
-    /// packet was not decoded).
+    /// Number of full preamble bits of the current DCC packet, counted from
+    /// the end bit of the previous packet to the packet start bit. Valid from
+    /// the time the packet start bit is seen (i.e. during decoding the packet
+    /// and after it is complete) until the end of the next packet's preamble.
+    /// @return number of preamble bits, or 0 if unknown (e.g. after startup,
+    /// a glitch, a RailCom cutout, or a Motorola packet).
     uint8_t preamble_bits()
     {
         return pktPreambleBits_;
     }
 
-    /// Whether the current DCC packet was preceded by a RailCom cutout in
-    /// the incoming signal. Valid at the same time as preamble_bits().
-    /// @return true if there was a cutout between the end bit of the
-    /// previous packet and the preamble of the current packet.
+    /// Whether the most recently ended DCC packet was immediately followed by
+    /// a RailCom cutout in the incoming signal. Read upon entering
+    /// DCC_PACKET_FINISHED (cleared when the next DCC packet ends).
+    /// @return true if a RailCom cutout gap was observed right after the
+    /// packet's end bit.
     bool had_railcom_cutout()
     {
-        return pktCutout_;
+        return cutoutSeen_;
     }
 
 private:
@@ -463,13 +458,12 @@ private:
     uint8_t havePacket_ : 1;
     /// True if we need to check CRC
     uint8_t checkCRC_ : 1;
-    /// True if preambleHalfs_ counts from the end of the previous packet.
+    /// True if preambleHalfs_ counts from the end of the previous packet
+    /// without an intervening cutout, glitch, or Motorola packet.
     uint8_t preambleKnown_ : 1;
-    /// True if we've seen a RailCom cutout since the end of the previous
-    /// packet.
+    /// True if we've seen a RailCom cutout immediately after the end of the
+    /// most recent DCC packet.
     uint8_t cutoutSeen_ : 1;
-    /// Latched value of cutoutSeen_ for the current packet.
-    uint8_t pktCutout_ : 1;
     /// Number of one half-bits seen since the end of the previous packet (or
     /// since the RailCom cutout).
     uint8_t preambleHalfs_ = 0;
@@ -515,7 +509,9 @@ private:
         if (timings_[RAILCOM_GAP].match(value))
         {
             cutoutSeen_ = 1;
-            // Preamble bits are counted after the cutout.
+            // The cutout hides the start of the next packet's preamble, so do
+            // not treat the remaining half-bits as a full preamble length.
+            preambleKnown_ = 0;
             preambleHalfs_ = 0;
         }
         else if (timings_[DCC_ONE].match(value))
