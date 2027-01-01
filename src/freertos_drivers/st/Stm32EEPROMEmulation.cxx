@@ -62,7 +62,6 @@ const size_t EEPROMEmulation::BLOCK_SIZE = 8;
 const size_t EEPROMEmulation::BYTES_PER_BLOCK = 4;
 #define F7_FLASH
 #elif defined(STM32G0B1xx)
-// Note this assumes single-bank usage
 const size_t Stm32EEPROMEmulation::PAGE_SIZE = 0x800;
 const size_t EEPROMEmulation::BLOCK_SIZE = 8;
 const size_t EEPROMEmulation::BYTES_PER_BLOCK = 4;
@@ -134,9 +133,26 @@ void Stm32EEPROMEmulation::flash_erase(unsigned sector)
     FLASH_EraseInitTypeDef erase_init;
     erase_init.TypeErase = FLASH_TYPEERASE_PAGES;
 #ifdef L4_FLASH
+#if defined(STM32G0) && defined(FLASH_DBANK_SUPPORT)
+    // Dual-bank STM32G0 (e.g. 512 KiB G0B1, or 256 KiB with DUAL_BANK=1) uses
+    // 7-bit bank-relative page numbers (PNB[6:0]) plus BKER, and page erase
+    // targets physical banks unaffected by nSWAP_BANK (RM0444).
+    uint32_t offset = ((uint32_t)address) - FLASH_BASE;
+    bool dual_bank = (FLASH_BANK_NB == 2U);
+    uint32_t bank_size = dual_bank ? (FLASH_SIZE >> 1U) : FLASH_SIZE;
+    bool in_second_half = dual_bank && (offset >= bank_size);
+    bool bank_swapped =
+        dual_bank && ((FLASH->OPTR & FLASH_OPTR_nSWAP_BANK) == 0U);
+    erase_init.Banks =
+        (in_second_half != bank_swapped) ? FLASH_BANK_2 : FLASH_BANK_1;
+    uint32_t bank_offset = in_second_half ? (offset - bank_size) : offset;
+    HASSERT(bank_offset + SECTOR_SIZE <= bank_size);
+    uint32_t start_page = erase_init.Page = bank_offset / PAGE_SIZE;
+#else
     erase_init.Banks = FLASH_BANK_1;
     uint32_t start_page = erase_init.Page =
         (((uint32_t)address) - FLASH_BASE) / PAGE_SIZE;
+#endif
 #else    
     erase_init.PageAddress = (uint32_t)address;
 #endif    
