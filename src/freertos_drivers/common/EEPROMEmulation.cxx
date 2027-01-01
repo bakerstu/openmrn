@@ -130,9 +130,6 @@ void EEPROMEmulation::write(unsigned int index, const void *buf, size_t len)
     HASSERT((index + len) <= file_size());
 
     uint8_t* byte_data = (uint8_t*)buf;
-    uint8_t* shadow_data = (uint8_t*)buf;
-    unsigned shadow_index = index;
-    size_t shadow_len = len;
 
     while (len)
     {
@@ -189,11 +186,6 @@ void EEPROMEmulation::write(unsigned int index, const void *buf, size_t len)
             len       -= BYTES_PER_BLOCK;
             byte_data += BYTES_PER_BLOCK;
         }
-    }
-
-    if (shadowInRam_)
-    {
-        memcpy(shadow_ + shadow_index, shadow_data, shadow_len);
     }
 
     updated_notification();
@@ -271,6 +263,16 @@ void EEPROMEmulation::write_fblock(unsigned int index, const uint8_t data[])
         flash_program(activeSector_, MAGIC_USED_INDEX, magic, BLOCK_SIZE);
         activeSector_ = new_sector;
         availableSlots_ = available_slots;
+    }
+
+    if (shadowInRam_)
+    {
+        // It is very important to write to the shadow immediately after the
+        // flash write occurs. Anytime after this function returns, additional
+        // operations including a long write could trigger a compaction, and at
+        // compaction time the read would happen from the shadow and not from
+        // flash.
+        memcpy(shadow_ + index * BYTES_PER_BLOCK, data, BYTES_PER_BLOCK);
     }
 }
 
