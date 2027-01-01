@@ -1,0 +1,262 @@
+#include "utils/test_main.hxx"
+
+#include "dcc/Receiver.hxx"
+
+namespace dcc
+{
+
+class DccDecoderTest : public ::testing::Test
+{
+protected:
+    DccDecoderTest()
+    {
+        decoder_.set_packet(&pkt_);
+    }
+
+    /// Sends a half-wave of a given length (usec) and mirrors the
+    /// DccDecoder<Module>::interrupt_handler() stats accounting.
+    void half(unsigned usec)
+    {
+        decoder_.process_data(usec);
+        if (decoder_.state() == DccDecoder::DCC_MAYBE_CUTOUT)
+        {
+            stats_.add_packet(decoder_.preamble_bits());
+        }
+        else if (decoder_.state() == DccDecoder::DCC_PACKET_FINISHED &&
+            decoder_.had_railcom_cutout())
+        {
+            stats_.add_cutout();
+        }
+    }
+
+    /// Sends one bit.
+    void bit(bool one)
+    {
+        unsigned len = one ? 58 : 100;
+        half(len);
+        half(len);
+    }
+
+    /// Sends a number of one bits.
+    void ones(unsigned count)
+    {
+        for (unsigned i = 0; i < count; ++i)
+        {
+            bit(true);
+        }
+    }
+
+    /// Sends a packet (start bit, bytes with separators, end bit), without
+    /// preamble.
+    void packet(std::vector<uint8_t> payload)
+    {
+        uint8_t x = 0;
+        for (uint8_t b : payload)
+        {
+            x ^= b;
+        }
+        payload.push_back(x);
+        for (uint8_t b : payload)
+        {
+            bit(false);
+            for (int i = 7; i >= 0; --i)
+            {
+                bit((b >> i) & 1);
+            }
+        }
+        bit(true);
+        EXPECT_EQ(DccDecoder::DCC_MAYBE_CUTOUT, decoder_.state());
+    }
+
+    /// Sends a regular packet after a given number of preamble bits.
+    void preamble_and_packet(unsigned preamble_bits)
+    {
+        ones(preamble_bits);
+        packet({0x03, 0x3f});
+    }
+
+    DCCPacket pkt_;
+    DccDecoder decoder_ {1};
+    DccSignalStats stats_;
+};
+
+TEST_F(DccDecoderTest, packet_decoded)
+{
+    preamble_and_packet(16);
+    ASSERT_EQ(3u, pkt_.dlc);
+    EXPECT_EQ(0x03, pkt_.payload[0]);
+    EXPECT_EQ(0x3f, pkt_.payload[1]);
+    EXPECT_EQ(0x03 ^ 0x3f, pkt_.payload[2]);
+    EXPECT_EQ(0, pkt_.packet_header.csum_error);
+}
+
+TEST_F(DccDecoderTest, preamble_unknown_after_sync)
+{
+    half(20);
+    preamble_and_packet(16);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+}
+
+TEST_F(DccDecoderTest, preamble_counted)
+{
+    preamble_and_packet(16);
+    preamble_and_packet(16);
+    EXPECT_EQ(16u, decoder_.preamble_bits());
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+    preamble_and_packet(12);
+    EXPECT_EQ(12u, decoder_.preamble_bits());
+    preamble_and_packet(22);
+    EXPECT_EQ(22u, decoder_.preamble_bits());
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(3u, pkt_.dlc);
+}
+
+TEST_F(DccDecoderTest, preamble_value_kept_during_packet)
+{
+    preamble_and_packet(16);
+    ones(13);
+    bit(false); // start bit
+    EXPECT_EQ(13u, decoder_.preamble_bits());
+    bit(true);
+    EXPECT_EQ(13u, decoder_.preamble_bits());
+}
+
+TEST_F(DccDecoderTest, cutout)
+{
+    preamble_and_packet(16);
+    EXPECT_EQ(1u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.cutoutCount);
+    half(486); // cutout merged with the half after the end bit
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_TRUE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    // Next packet's truncated preamble is reported as unknown (not short).
+    preamble_and_packet(11);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(3u, pkt_.dlc);
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+
+    // Next packet has no cutout.
+    preamble_and_packet(17);
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(17u, decoder_.preamble_bits());
+    EXPECT_EQ(3u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+}
+
+TEST_F(DccDecoderTest, cutout_with_lead_in)
+{
+    preamble_and_packet(16);
+    half(28);
+    EXPECT_EQ(DccDecoder::DCC_CUTOUT, decoder_.state());
+    half(430);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_TRUE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    preamble_and_packet(11);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+    EXPECT_EQ(3u, pkt_.dlc);
+}
+
+TEST_F(DccDecoderTest, cutout_with_partial_bit_after)
+{
+    preamble_and_packet(16);
+    half(450);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_TRUE(decoder_.had_railcom_cutout());
+    half(20);
+    preamble_and_packet(11);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+    EXPECT_EQ(3u, pkt_.dlc);
+}
+
+TEST_F(DccDecoderTest, cutout_with_half_zero)
+{
+    // Exact post-cutout sequence captured from a command station emitting
+    // RAILCOM_CUTOUT_POST (27 + 56 usec) + DCC_RC_HALF_ZERO (98 usec).
+    preamble_and_packet(16);
+    half(34);
+    EXPECT_EQ(DccDecoder::DCC_CUTOUT, decoder_.state());
+    half(440);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_TRUE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    half(27);
+    half(56);
+    half(98);
+    preamble_and_packet(12);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(3u, pkt_.dlc);
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+}
+
+TEST_F(DccDecoderTest, cutout_with_full_zero)
+{
+    // Post-cutout sequence with RAILCOM_CUTOUT_POST remainder (27 usec) +
+    // full zero reset bit (100 + 100 usec).
+    preamble_and_packet(16);
+    half(34);
+    half(440);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_TRUE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    half(27);
+    half(100);
+    half(100);
+    preamble_and_packet(12);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(3u, pkt_.dlc);
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+}
+
+TEST_F(DccDecoderTest, motorola_preamble_without_cutout_not_counted)
+{
+    preamble_and_packet(16);
+    // 1500 usec MM preamble directly after a DCC packet must not match
+    // RAILCOM_GAP (upper bound 600 usec).
+    half(1500);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(1u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.cutoutCount);
+}
+
+TEST_F(DccDecoderTest, glitch_in_preamble)
+{
+    preamble_and_packet(16);
+    ones(5);
+    half(20);
+    preamble_and_packet(14);
+    EXPECT_FALSE(decoder_.had_railcom_cutout());
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+}
+
+TEST(DccSignalStatsTest, add_packet)
+{
+    DccSignalStats s;
+    EXPECT_EQ(0u, s.packetCount);
+    static_assert(DccSignalStats::MIN_PREAMBLE_FOR_CUTOUT == 15, "");
+    s.add_packet(16);
+    s.add_packet(15);
+    s.add_packet(14);
+    s.add_packet(0); // unknown (e.g. after cutout): not counted as short
+    s.add_cutout();
+    EXPECT_EQ(4u, s.packetCount);
+    EXPECT_EQ(1u, s.cutoutCount);
+    EXPECT_EQ(1u, s.shortPreambleCount);
+}
+
+} // namespace dcc

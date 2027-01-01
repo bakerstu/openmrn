@@ -150,6 +150,24 @@ public:
     /// the packet end 1 bit complete)
     static const auto RAILCOM_CUTOUT_END = 471;
 
+    /// Retrieves statistics about the incoming DCC signal (preamble lengths,
+    /// RailCom cutout presence). Thread-safe without locking: each counter
+    /// is a single word, and the subset counters are read before the total.
+    /// Because cutoutCount is incremented when the cutout ends (after
+    /// packetCount was incremented at the packet end bit), the delta between
+    /// two snapshots can momentarily have cutoutCount exceed packetCount by 1
+    /// if the first snapshot falls inside a cutout; callers should clamp.
+    /// @param stats will be filled in with a copy of the current
+    /// statistics. The counters are monotonic; compare two snapshots to get
+    /// the information about the packets in between.
+    void get_signal_stats(dcc::DccSignalStats *stats)
+    {
+        const volatile dcc::DccSignalStats &s = signalStats_;
+        stats->cutoutCount = s.cutoutCount;
+        stats->shortPreambleCount = s.shortPreambleCount;
+        stats->packetCount = s.packetCount;
+    }
+
 private:
     /** Read from a file or device.
      * @param file file reference for this device
@@ -276,6 +294,9 @@ private:
     /// DCC packet decoder state machine and internal state.
     dcc::DccDecoder decoder_ {Module::get_ticks_per_usec()};
 
+    /// Statistics about the incoming signal. Written by the interrupt.
+    dcc::DccSignalStats signalStats_;
+
     DISALLOW_COPY_AND_ASSIGN(DccDecoder);
 };
 
@@ -398,6 +419,7 @@ __attribute__((optimize("-O3"))) void DccDecoder<Module>::interrupt_handler()
             {
                 nextPacketFilled_ = true;
             }
+            signalStats_.add_packet(decoder_.preamble_bits());
             Module::trigger_os_interrupt();
         }
         else if (decoder_.state() == dcc::DccDecoder::DCC_CUTOUT)
@@ -405,19 +427,31 @@ __attribute__((optimize("-O3"))) void DccDecoder<Module>::interrupt_handler()
             //railcomDriver_->start_cutout();
             //inCutout_ = true;
         }
-        else if ((decoder_.state() == dcc::DccDecoder::DCC_PACKET_FINISHED &&
-                     !inCutout_) ||
-            (decoder_.state() == dcc::DccDecoder::DCC_PREAMBLE && prepCutout_ &&
-                !inCutout_))
+        else
         {
-            // The first partial bit after the cutout is done (for upstream
-            // cutout), or the preamble bit which came after the
-            // locally-generated cutout was finished.
-            Debug::DccPacketFinishedHook::set(true);
-            Module::dcc_packet_finished_hook();
-            prepCutout_ = false;
-            cutout_just_finished = true;
-            Debug::DccPacketFinishedHook::set(false);
+            if (decoder_.state() == dcc::DccDecoder::DCC_PACKET_FINISHED &&
+                decoder_.had_railcom_cutout())
+            {
+                // Count the cutout unconditionally (even if inCutout_ is still
+                // true because the upstream cutout ended slightly earlier than
+                // our local CUTOUT_END timer). DCC_PACKET_FINISHED is only
+                // held for a single edge per packet.
+                signalStats_.add_cutout();
+            }
+            if ((decoder_.state() == dcc::DccDecoder::DCC_PACKET_FINISHED &&
+                    !inCutout_) ||
+                (decoder_.state() == dcc::DccDecoder::DCC_PREAMBLE &&
+                    prepCutout_ && !inCutout_))
+            {
+                // The first partial bit after the cutout is done (for upstream
+                // cutout), or the preamble bit which came after the
+                // locally-generated cutout was finished.
+                Debug::DccPacketFinishedHook::set(true);
+                Module::dcc_packet_finished_hook();
+                prepCutout_ = false;
+                cutout_just_finished = true;
+                Debug::DccPacketFinishedHook::set(false);
+            }
         }
         lastTimerValue_ = raw_new_value;
         if (sampleActive_ // && !inCutout_
