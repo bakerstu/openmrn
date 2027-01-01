@@ -1,5 +1,6 @@
 #include "utils/test_main.hxx"
 
+#include "dcc/Packet.hxx"
 #include "dcc/Receiver.hxx"
 
 namespace dcc
@@ -73,6 +74,44 @@ protected:
     {
         ones(preamble_bits);
         packet({0x03, 0x3f});
+    }
+
+    /// Sends the 18 bits of a Marklin-Motorola packet (26/182 usec for 0,
+    /// 182/26 usec for 1), ending right after the 18th bit's active pulse and
+    /// returning the trailing idle half duration (182 for 0, 26 for 1) to merge
+    /// into the next preamble or leadout (matching TivaDCC).
+    unsigned mm_bits(uint8_t b0, uint8_t b1, uint8_t b2,
+        unsigned short_usec = 26, unsigned long_usec = 182)
+    {
+        uint32_t bits =
+            ((uint32_t(b0 & 0x03) << 16) | (uint32_t(b1) << 8) | uint32_t(b2));
+        for (int i = 17; i >= 0; --i)
+        {
+            bool one = (bits >> i) & 1;
+            half(one ? long_usec : short_usec);
+            if (i > 0)
+            {
+                half(one ? short_usec : long_usec);
+            }
+        }
+        return (bits & 1) ? short_usec : long_usec;
+    }
+
+    /// Sends a single Marklin-Motorola packet with the given preamble gap and
+    /// asserts it decodes cleanly. Returns the trailing idle half duration.
+    unsigned motorola_packet(uint8_t b0 = 0x03, uint8_t b1 = 0xf3,
+        uint8_t b2 = 0xf0, unsigned preamble_usec = 7 * 208)
+    {
+        half(preamble_usec);
+        EXPECT_EQ(DccDecoder::MM_DATA, decoder_.state());
+        unsigned tail = mm_bits(b0, b1, b2);
+        EXPECT_EQ(DccDecoder::MM_PACKET_FINISHED, decoder_.state());
+        EXPECT_EQ(1, pkt_.packet_header.is_marklin);
+        EXPECT_EQ(3u, pkt_.dlc);
+        EXPECT_EQ(b0 & 0x03, pkt_.payload[0]);
+        EXPECT_EQ(b1, pkt_.payload[1]);
+        EXPECT_EQ(b2, pkt_.payload[2]);
+        return tail;
     }
 
     DCCPacket pkt_;
@@ -222,6 +261,57 @@ TEST_F(DccDecoderTest, cutout_with_full_zero)
     EXPECT_EQ(0u, stats_.shortPreambleCount);
 }
 
+TEST_F(DccDecoderTest, cutout_followed_by_motorola)
+{
+    preamble_and_packet(16);
+    half(34);
+    half(440);
+    EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    // Motorola pair between DCC packets (7*208 initial preamble, 6*208
+    // inter-packet pause, 2*208 leadout) must not lose the first cutout, leak
+    // a cutout to the next DCC packet, or flag its preamble as short.
+    unsigned tail = motorola_packet(0x03, 0xf3, 0xf0, 7 * 208);
+    tail = motorola_packet(0x03, 0xf3, 0xf0, tail + 6 * 208);
+    half(tail + 2 * 208);
+
+    preamble_and_packet(12);
+    EXPECT_EQ(0, pkt_.packet_header.is_marklin);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+
+    // Subsequent DCC packet without cutout is still measured accurately.
+    preamble_and_packet(17);
+    EXPECT_EQ(17u, decoder_.preamble_bits());
+    EXPECT_EQ(3u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+}
+
+TEST_F(DccDecoderTest, cutout_with_half_zero_followed_by_motorola)
+{
+    preamble_and_packet(16);
+    half(34);
+    half(440);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+
+    half(27);
+    half(56);
+    half(98);
+    unsigned tail = motorola_packet(0x02, 0x55, 0xab);
+    half(tail + 2 * 208);
+
+    preamble_and_packet(12);
+    EXPECT_EQ(0, pkt_.packet_header.is_marklin);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+}
+
 TEST_F(DccDecoderTest, motorola_preamble_without_cutout_not_counted)
 {
     preamble_and_packet(16);
@@ -231,6 +321,157 @@ TEST_F(DccDecoderTest, motorola_preamble_without_cutout_not_counted)
     EXPECT_EQ(DccDecoder::DCC_PACKET_FINISHED, decoder_.state());
     EXPECT_FALSE(decoder_.had_railcom_cutout());
     EXPECT_EQ(1u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.cutoutCount);
+}
+
+TEST_F(DccDecoderTest, mm_packet_decoded_matches_packet_builder)
+{
+    Packet mm1;
+    mm1.start_mm_packet();
+    mm1.add_mm_address(MMAddress(13), true);
+    mm1.add_mm_speed(2);
+    ASSERT_EQ(3u, mm1.dlc);
+    unsigned tail =
+        motorola_packet(mm1.payload[0], mm1.payload[1], mm1.payload[2]);
+
+    Packet mm2;
+    mm2.start_mm_packet();
+    mm2.add_mm_address(MMAddress(34), false);
+    mm2.add_mm_new_fn(3, true, 6);
+    ASSERT_EQ(3u, mm2.dlc);
+    motorola_packet(
+        mm2.payload[0], mm2.payload[1], mm2.payload[2], tail + 6 * 208);
+
+    EXPECT_EQ(0u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.cutoutCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+
+    // DCC directly after MM_PACKET_FINISHED (no leadout gap) still clears
+    // preambleKnown_, so a 12-bit preamble is not counted as short until the
+    // following back-to-back DCC packet.
+    preamble_and_packet(12);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(1u, stats_.packetCount);
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+
+    preamble_and_packet(12);
+    EXPECT_EQ(12u, decoder_.preamble_bits());
+    EXPECT_EQ(2u, stats_.packetCount);
+    EXPECT_EQ(1u, stats_.shortPreambleCount);
+}
+
+TEST_F(DccDecoderTest, mm_packet_all_zeros_ones_and_trailing_one)
+{
+    unsigned tail = motorola_packet(0x00, 0x00, 0x00);
+    EXPECT_EQ(182u, tail);
+    tail = motorola_packet(0x03, 0xff, 0xff, tail + 6 * 208);
+    EXPECT_EQ(26u, tail);
+    tail = motorola_packet(0x01, 0xa5, 0x5b, tail + 10 * 208);
+    EXPECT_EQ(26u, tail);
+    // Also works when the trailing idle half is separated from the next
+    // preamble by an edge (enters UNKNOWN, then MM_PREAMBLE).
+    half(tail);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    motorola_packet(0x02, 0x3c, 0xc3);
+}
+
+TEST_F(DccDecoderTest, mm_preamble_boundaries_and_null_packet)
+{
+    half(999);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    half(1000);
+    EXPECT_EQ(DccDecoder::MM_DATA, decoder_.state());
+    // Reset and verify very large gap matches (regression for Timing::set
+    // max_value = UINT_MAX typo).
+    half(100);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    half(UINT_MAX);
+    EXPECT_EQ(DccDecoder::MM_DATA, decoder_.state());
+    half(100);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+
+    // Null packet pointer must ignore MM preamble safely.
+    decoder_.set_packet(nullptr);
+    half(1500);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    decoder_.set_packet(&pkt_);
+}
+
+TEST_F(DccDecoderTest, mm_timing_boundaries)
+{
+    // MM_SHORT = [20, 32], MM_LONG = [160, 200].
+    half(1500);
+    mm_bits(0x02, 0xaa, 0x55, 20, 160);
+    EXPECT_EQ(DccDecoder::MM_PACKET_FINISHED, decoder_.state());
+    EXPECT_EQ(0x02, pkt_.payload[0]);
+    EXPECT_EQ(0xaa, pkt_.payload[1]);
+    EXPECT_EQ(0x55, pkt_.payload[2]);
+
+    half(1500);
+    mm_bits(0x01, 0x55, 0xaa, 32, 200);
+    EXPECT_EQ(DccDecoder::MM_PACKET_FINISHED, decoder_.state());
+    EXPECT_EQ(0x01, pkt_.payload[0]);
+    EXPECT_EQ(0x55, pkt_.payload[1]);
+    EXPECT_EQ(0xaa, pkt_.payload[2]);
+
+    for (unsigned bad_short : {19u, 33u})
+    {
+        half(1500);
+        half(bad_short);
+        EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+        half(1500);
+        half(182);
+        EXPECT_EQ(DccDecoder::MM_ONE, decoder_.state());
+        half(bad_short);
+        EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    }
+    for (unsigned bad_long : {159u, 201u})
+    {
+        half(1500);
+        half(bad_long);
+        EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+        half(1500);
+        half(26);
+        EXPECT_EQ(DccDecoder::MM_ZERO, decoder_.state());
+        half(bad_long);
+        EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+    }
+}
+
+TEST_F(DccDecoderTest, mm_corrupted_mid_packet_recovers_to_dcc)
+{
+    half(1500);
+    EXPECT_EQ(DccDecoder::MM_DATA, decoder_.state());
+    // Send 4 valid MM bits, then corrupt with a 100 usec pulse.
+    for (int i = 0; i < 4; ++i)
+    {
+        half(26);
+        half(182);
+    }
+    half(100);
+    EXPECT_EQ(DccDecoder::UNKNOWN, decoder_.state());
+
+    preamble_and_packet(12);
+    EXPECT_EQ(0, pkt_.packet_header.is_marklin);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
+    EXPECT_EQ(0u, stats_.shortPreambleCount);
+
+    preamble_and_packet(12);
+    EXPECT_EQ(12u, decoder_.preamble_bits());
+    EXPECT_EQ(1u, stats_.shortPreambleCount);
+}
+
+TEST_F(DccDecoderTest, dcc_after_long_pause_without_mm)
+{
+    // A 5 ms gap enters MM_DATA; the first DCC one half-bit (58 usec) rejects
+    // MM_DATA back to UNKNOWN, and the remaining preamble still decodes the
+    // DCC packet cleanly with unknown preamble length.
+    half(5000);
+    EXPECT_EQ(DccDecoder::MM_DATA, decoder_.state());
+    preamble_and_packet(16);
+    EXPECT_EQ(0, pkt_.packet_header.is_marklin);
+    EXPECT_EQ(3u, pkt_.dlc);
+    EXPECT_EQ(0u, decoder_.preamble_bits());
     EXPECT_EQ(0u, stats_.cutoutCount);
 }
 
